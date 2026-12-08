@@ -1,60 +1,52 @@
-# ChangYou (畅游)
+# 畅游 (ChangYou)
 
-[English](README.md) | [简体中文](README.zh-CN.md)
+[简体中文](README.md) | [English](README.en.md)
 
-A lightweight local game launcher for Windows. ChangYou gathers games scattered
-across your drives into one pastel library: browse covers, preview a game in the
-hero panel, launch it, track play time, locate save folders, and back them up.
+Windows 本地游戏启动器。把散落在磁盘里的游戏收进一个轻盈的书架：左栏导航、
+右侧游戏库、Hero 预览、双击启动，并支持存档定位、备份与还原。
 
-Version **0.1.0** · GPL-3.0
+版本 **0.1.0** · GPL-3.0
 
-![ChangYou home screen](docs/screenshots/home.png)
+![畅游首页](docs/screenshots/home.png)
 
-## Features
+## 功能
 
-- **Library and hero panel** — All / Recent / Favorites views, hover preview,
-  click to pin, double-click to launch. The default page follows the accent
-  theme (sunset for sakura pink, rainy blue hour for light blue).
-- **Adding games** — Scan a folder asynchronously (cancelable) and rank
-  executable candidates by name, size, and product name. Pick launch
-  arguments, a working directory, or a custom cover. Cover art prefers the
-  executable icon; small icons use a blurred backdrop with a centered icon,
-  and games without an icon get a typographic cover.
-- **Launching and play time** — `CreateProcessW` plus a Job Object tracks the
-  entire process tree. Cards show a running badge, and sessions shorter than
-  10 seconds are not counted.
-- **Save-location discovery** — Captures a baseline before the first launch,
-  rescans after the game exits, and scores candidate folders using directory
-  names, save extensions, game names, and user-data roots. Manual selection is
-  always available.
-- **Backup and restore** — Packs save folders into zip archives with a
-  manifest, validates every entry against zip-slip, writes through `.tmp` and
-  atomically replaces the archive, and creates a pre-restore snapshot. Backup
-  and restore are blocked while a game is running.
-- **Search, sort, favorites, tray, DPI** — `Ctrl+F` search, four sort modes,
-  favorites and recent views, `Ctrl+O` add, `F5` reload, `Shift+F10` context
-  menu, 125%/150% fractional scaling, and a 1080×680 minimum window.
+- **游戏库 / Hero**：库、最近、收藏三个视图；悬停卡片在 Hero 区预览，单击
+  固定，双击启动。默认页随主色调切换晚霞/细雨主题插画。
+- **添加游戏**：选择文件夹后异步扫描（可取消），按文件名、大小、产品名等
+  信号排序候选 exe；也可直接选择 exe。添加时可填启动参数、工作目录、自定义
+  封面；封面优先使用 exe 图标，低分辨率图标以模糊背景 + 居中图标呈现，完全
+  没有图标时使用游戏名文字封面。
+- **启动与时长**：Win32 `CreateProcessW` + Job Object 跟踪整个进程树；
+  运行中卡片显示“运行中”，关闭游戏后记录本次游玩时长（少于 10 秒不记录）。
+- **存档定位**：首次运行前后对比基线目录与文件修改时间，结合目录名、存档
+  扩展名、游戏名、用户数据根等信号评分，给出候选存档目录；也可手动指定。
+- **备份 / 还原**：把存档目录打包为 zip（含 manifest），每个游戏默认最多保留
+  10 份；还原前自动备份当前存档。条目路径做 zip-slip 校验，备份文件先写
+  `.tmp` 再原子替换；游戏运行时禁止备份/还原。
+- **搜索 / 排序 / 收藏 / 托盘 / DPI**：`Ctrl+F` 搜索，按名称/最近游玩/总时长/
+  添加时间排序；`Ctrl+O` 添加，`F5` 重载库，`Shift+F10` 打开右键菜单；
+  支持 125%/150% 分数缩放和 1080×680 最小窗口。
 
-## Requirements
+## 环境要求
 
-- Windows 10 22H2+ or Windows 11, x64
-- Visual Studio 2022 with the “Desktop development with C++” workload
+- Windows 10 22H2+ / Windows 11 x64
+- Visual Studio 2022（“使用 C++ 的桌面开发”工作负载）
 - CMake 3.21+
-- Qt 6.8.3 for MSVC 2022 64-bit
+- Qt 6.8.3 MSVC 2022 64-bit
 
-The build uses Qt Quick, QuickControls2, Svg, Concurrent, and QuickEffects.
-GoogleTest is fetched by CMake (or prepared locally by the script below).
+构建使用 Qt Quick、QuickControls2、Svg、Concurrent 和 QuickEffects。
+GoogleTest 由 CMake 拉取，也可用下面的脚本离线准备。
 
-## Build
+## 构建
 
-Install Qt without a Qt account (optional helper):
+安装 Qt（无需 Qt 账号，可选）：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/install-qt.ps1
 ```
 
-The script installs to `C:/Qt` by default; pass `-QtRoot` to choose another
-location. Then configure, build, and test:
+脚本默认安装到 `C:/Qt`，可用 `-QtRoot` 改到其他位置。然后配置、构建、测试：
 
 ```powershell
 $env:QT_ROOT = "C:/Qt/6.8.3/msvc2022_64"
@@ -64,7 +56,7 @@ cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-CMake presets are also available:
+也可以使用 CMake Presets：
 
 ```powershell
 cmake --preset windows-msvc-debug
@@ -72,91 +64,86 @@ cmake --build --preset debug
 ctest --preset debug
 ```
 
-If GitHub is unreachable while CMake tries to fetch GoogleTest:
+如果 CMake 拉取 GoogleTest 时 GitHub 不可达：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/fetch-googletest.ps1
 ```
 
-Then re-run the configure step.
+然后重新执行配置。
 
-## Run
+## 运行
 
-Without deployment, put Qt's `bin` directory on `PATH`:
+未部署时把 Qt 的 `bin` 放进 `PATH`：
 
 ```powershell
 $env:PATH = "C:/Qt/6.8.3/msvc2022_64/bin;$env:PATH"
 .\build\Release\changyou.exe
 ```
 
-Use an isolated data directory for testing:
+测试时可用独立数据目录，避免污染 `%APPDATA%`：
 
 ```powershell
 $env:CHANGYOU_DATA_DIR = "$PWD\.testdata\scratch"
 .\build\Release\changyou.exe
 ```
 
-## Data directory and portable mode
+## 数据目录与便携模式
 
-Resolution order:
+解析顺序：
 
-1. `CHANGYOU_DATA_DIR` (absolute path);
-2. if `portable.flag` exists next to the executable, `<exe dir>\data`;
-3. otherwise `%APPDATA%\ChangYou`.
+1. 环境变量 `CHANGYOU_DATA_DIR`（绝对路径）；
+2. exe 同目录存在 `portable.flag` 时，使用 `<exe 目录>\data`；
+3. 否则使用 `%APPDATA%\ChangYou`。
 
-The data directory contains `library.json`, `library.json.bak`,
-`settings.json`, `covers/`, `logs/app.log`, and `backups/<gameId>/`.
-Library and settings files are written atomically; a corrupt library falls
-back to `.bak`.
+目录包含 `library.json`、`library.json.bak`、`settings.json`、`covers/`、
+`logs/app.log` 和 `backups/<gameId>/`。库文件与设置先写临时文件再原子替换；
+库文件损坏时回退 `.bak`。
 
-To make a portable copy, place an empty `portable.flag` next to
-`changyou.exe`; data will live in the adjacent `data/` folder.
+便携模式：把 `changyou.exe` 所在目录整体复制走，在 exe 旁新建空文件
+`portable.flag`，数据就会写到同目录的 `data/`。
 
-## Package a portable build
+## 打包便携版
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/deploy.ps1
 ```
 
-The script builds Release, runs `windeployqt`, bundles the VC143 runtime and
-license texts, and writes `dist/changyou/`. The output is gitignored.
+脚本执行 Release 构建、`windeployqt`、VC143 运行库和许可证文本复制，产物在
+`dist/changyou/`（已 gitignore）。
 
-## Tests
+## 测试
 
-`core_tests` is built with GoogleTest and `gtest_discover_tests` registers each
-case with CTest. The current baseline is **41/41 passing** in Debug and Release.
-`TestGame` is a small helper executable used by launch/save tests.
+`core_tests` 使用 GoogleTest，并通过 `gtest_discover_tests` 注册到 CTest；
+当前基线为 Debug/Release **41/41 通过**。`TestGame` 是启动/存档测试用的
+辅助可执行文件。
 
-## Project layout
+## 目录结构
 
 ```text
-src/core/   Qt-free C++20 + Win32 (library, scanner, save locator, backup, launcher)
-src/app/    Qt adapters and controllers (AppController, models, wizard, cover service)
-qml/        Qt Quick UI (main window, hero, cards, dialogs, soft controls)
-tests/      GoogleTest suites and the TestGame helper
-assets/     AI-generated art, Lucide icons, and provenance
-docs/       architecture, demo script, and art-generation notes
+src/core/   纯 C++20 + Win32（库、扫描、存档定位、备份、启动）
+src/app/    Qt 适配层与控制器（AppController、模型、向导、封面）
+qml/        Qt Quick 界面（主窗口、Hero、卡片、对话框、软控件）
+tests/      GoogleTest 用例与 TestGame 辅助程序
+assets/     AI 生成美术、Lucide 图标与来源记录
+docs/       架构、演示脚本、美术生成记录
 ```
 
-See [docs/architecture.md](docs/architecture.md) for data flow and the
-save/backup algorithms, and [docs/art-prompts.md](docs/art-prompts.md) for the
-image-generation record.
+数据流以及存档/备份算法见 [docs/architecture.md](docs/architecture.md)；
+出图记录见 [docs/art-prompts.md](docs/art-prompts.md)。
 
-## Known limitations
+## 已知限制
 
-- Save-location discovery is heuristic; cloud-only saves or games that do not
-  write during the observed session may require manual selection.
-- Only local save folders are backed up; no Steam/Epic cloud saves.
-- No injection, Locale Emulator integration, or anti-cheat bypass.
-- Fonts are not bundled; the UI falls back to the Windows system font
-  `Microsoft YaHei UI`.
-- The app targets Windows only.
+- 存档定位是启发式；云存档或本次运行不写盘的游戏可能需要手动指定。
+- 只备份本地存档目录，不读取 Steam/Epic 云存档。
+- 不做注入、不集成 Locale Emulator、不绕过反作弊。
+- 未打包字体，正文使用系统 `Microsoft YaHei UI` 兜底。
+- 仅支持 Windows。
 
-## License and credits
+## 许可与素材
 
-Application code is licensed under **GNU GPL v3.0**; see [LICENSE](LICENSE) and
-[COPYRIGHT](COPYRIGHT). Qt is used under LGPL-3.0 with dynamic linking.
-Third-party notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md);
-art provenance and model/license details are in [assets/CREDITS.md](assets/CREDITS.md).
-The generated artwork is provided under CC BY 4.0 and remains subject to the
-CreativeML OpenRAIL-M model restrictions.
+应用代码以 **GNU GPL v3.0** 发布，见 [LICENSE](LICENSE) 与
+[COPYRIGHT](COPYRIGHT)。Qt 以 LGPL-3.0 动态链接。第三方声明见
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)；素材来源、模型与许可见
+[assets/CREDITS.md](assets/CREDITS.md)。生成图按 CC BY 4.0 提供，并继续受
+CreativeML OpenRAIL-M 的使用限制约束。
