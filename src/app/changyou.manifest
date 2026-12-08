@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity type="win32" name="ChangYou.ChangYou"
+                    version="0.1.0.0" processorArchitecture="amd64"/>
+  <!-- Normal-user launch only; the app never requests elevation. -->
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security>
+      <requestedPrivileges>
+        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+  <!-- DPI awareness is configured programmatically by Qt (PassThrough
+       fractional scaling in main.cpp), so it is intentionally not duplicated
+       here. longPathAware opts Win32 file APIs into >260-character paths on
+       systems where long-path support is enabled. -->
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
+    </windowsSettings>
+  </application>
+</assembly>

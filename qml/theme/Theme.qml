@@ -1,0 +1,145 @@
+pragma Singleton
+import QtQuick
+
+// Central design tokens for color, type, shape, and motion. Keep all QML views on
+// these values so color, type, shape and motion stay consistent.
+QtObject {
+    // Set by Main.qml from App.reducedMotion. Keeping it as a property on the
+    // singleton (rather than reading the App context property here) keeps the
+    // theme independent of the engine's root context.
+    property bool reducedMotion: false
+
+    // Set by Main.qml from App.blueAccent. Switching only changes the palette
+    // tokens below; all controls already consume these names.
+    property bool blueAccent: false
+
+    // 8.2 palette
+    readonly property color bgTop: blueAccent ? "#F7FBFF" : "#FFF7FB"
+    readonly property color bgMid: blueAccent ? "#EDF6FF" : "#EEF5FF"
+    readonly property color bgBottom: blueAccent ? "#E4F2FF" : "#E8F7FF"
+    readonly property color accent: blueAccent ? "#6FAEFF" : "#FF8FB1"
+    readonly property color text: "#3A3F58"
+    readonly property color textSecondary: "#7A809B"
+    readonly property color textMuted: "#9AA0B4"
+    readonly property color cardBg: Qt.rgba(1, 1, 1, 0.72)
+    readonly property color divider: "#E6E9F5"
+    readonly property color dividerSoft: Qt.rgba(230 / 255, 233 / 255, 245 / 255, 0.72)
+    readonly property color success: "#5CC8A1"
+    // Darker fill for white-on-danger badges. White on the old pastel danger
+    // (#F07A7A) was only about 2.5:1; #C0392B reaches 5.9:1.
+    readonly property color dangerText: "#C0392B"
+    readonly property color dangerBadge: dangerText
+    readonly property color successText: "#2E8B6D"
+    readonly property color warningText: "#A35F00"
+    readonly property color white: "#FFFFFF"
+
+    // Surfaces / overlays derived from the palette.
+    readonly property color titleBarBg: Qt.rgba(1, 1, 1, 0.34)
+    readonly property color sidebarBg: Qt.rgba(1, 1, 1, 0.32)
+    readonly property color surface: Qt.rgba(1, 1, 1, 0.55)
+    readonly property color surfaceStrong: Qt.rgba(1, 1, 1, 0.78)
+    readonly property color dialogBg: "#F8FBFF"
+    readonly property color accentSoft: blueAccent
+        ? Qt.rgba(111 / 255, 174 / 255, 1, 0.18)
+        : Qt.rgba(1, 143 / 255, 177 / 255, 0.16)
+    readonly property color neutralHover: Qt.rgba(1, 1, 1, 0.46)
+    readonly property color windowBorder: Qt.rgba(58 / 255, 63 / 255, 88 / 255, 0.10)
+    readonly property color toastBg: Qt.rgba(27 / 255, 34 / 255, 48 / 255, 0.90)
+    readonly property color closeHover: "#E5484D"
+
+    // Filled-button states and the translucent controls drawn over hero art.
+    // White text needs at least 4.5:1; the pastel accent is only ~2.1:1, so
+    // filled primary buttons use the darker accent family below.
+    readonly property color accentStrong: blueAccent ? "#3D7CC9" : "#C24670"
+    readonly property color accentStrongHover: blueAccent ? "#2F6DB7" : "#B23A60"
+    readonly property color accentStrongPressed: blueAccent ? "#255B9C" : "#9E3354"
+    readonly property color accentDisabledFill: Qt.rgba(1, 1, 1, 0.18)
+    readonly property color onAccentDisabledText: Qt.rgba(1, 1, 1, 0.62)
+    readonly property color onDarkSecondary: Qt.rgba(1, 1, 1, 0.92)
+    readonly property color onDarkMuted: Qt.rgba(1, 1, 1, 0.82)
+    readonly property color onDarkDisabled: Qt.rgba(1, 1, 1, 0.55)
+    readonly property color onDarkFill: Qt.rgba(1, 1, 1, 0.14)
+    readonly property color onDarkFillHover: Qt.rgba(1, 1, 1, 0.24)
+    readonly property color onDarkBorder: Qt.rgba(1, 1, 1, 0.22)
+    readonly property color launchDisabled: "#B3C7CCDA"
+
+    // 8.3 typography. Smiley Sans / Source Han Sans are NOT bundled: their
+    // downloads were unavailable, so the app uses the Windows
+    // system font below. Documented in assets/CREDITS.md.
+    readonly property string fontFamily: "Microsoft YaHei UI"
+    readonly property string displayFamily: "Microsoft YaHei UI"
+    readonly property int fontHero: 34
+    readonly property int fontTitle: 20
+    readonly property int fontBody: 14
+    readonly property int fontCaption: 12
+    readonly property int fontSmall: 11
+    readonly property real lineHeight: 1.6
+
+    // 6.1 window layout.
+    readonly property int windowDefaultWidth: 1280
+    readonly property int windowDefaultHeight: 800
+    readonly property int windowMinWidth: 1080
+    readonly property int windowMinHeight: 680
+    readonly property int titleBarHeight: 48
+    readonly property int sidebarWidth: 208
+    readonly property int pageMargin: 24
+    readonly property int heroMinHeight: 300
+    readonly property int heroRatioPercent: 52
+    readonly property int libraryHeaderHeight: 34
+    readonly property int libraryMinHeight: 310
+    readonly property int navItemHeight: 40
+    readonly property int cardGap: 16
+    readonly property int cardMinWidth: 150
+    readonly property int cardMaxWidth: 200
+    readonly property int windowRadius: 14
+
+    // 8.4 shape and motion.
+    readonly property int radiusCard: 16
+    readonly property int radiusButton: 12
+    readonly property int radiusDialog: 20
+    readonly property int radiusNav: 12
+    readonly property int radiusHero: 20
+    readonly property int radiusSmall: 8
+    // With Windows animations disabled, colour/hover transitions become
+    // instant and the hero drops its positional rise. Opacity fades keep a
+    // short duration so state changes stay legible ("fade only").
+    readonly property int animMs: reducedMotion ? 160 : 240
+    readonly property int hoverMs: reducedMotion ? 0 : 120
+
+    // Artwork assets registered from assets/ with the /assets qrc prefix.
+    readonly property string logoEmblem: "qrc:/assets/images/logo-emblem.png"
+    readonly property string defaultHero: "qrc:/assets/images/hero-default.webp"
+    readonly property string emptyLibraryArt: "qrc:/assets/images/empty-library.webp"
+    // The default page follows the accent theme: sunset for sakura pink,
+    // rainy blue hour for light blue.
+    readonly property string defaultPageArt: blueAccent
+        ? "qrc:/assets/images/default-page-blue.webp"
+        : "qrc:/assets/images/default-page-pink.webp"
+
+    // Six pastel fallback covers. Each game without its own cover picks one
+    // deterministically from the FNV-1a hash of its id, so cards keep a stable
+    // look across restarts and library reloads.
+    readonly property var fallbackCoverPaths: [
+        "qrc:/assets/images/cover-fallback-01.webp",
+        "qrc:/assets/images/cover-fallback-02.webp",
+        "qrc:/assets/images/cover-fallback-03.webp",
+        "qrc:/assets/images/cover-fallback-04.webp",
+        "qrc:/assets/images/cover-fallback-05.webp",
+        "qrc:/assets/images/cover-fallback-06.webp"
+    ]
+
+    function fallbackCover(gameId) {
+        const text = String(gameId || "")
+        let hash = 2166136261
+        for (let i = 0; i < text.length; ++i) {
+            hash ^= text.charCodeAt(i)
+            hash = Math.imul(hash, 16777619)
+        }
+        const index = (hash >>> 0) % fallbackCoverPaths.length
+        return fallbackCoverPaths[index]
+    }
+
+    function icon(name) {
+        return "qrc:/assets/icons/" + String(name || "") + ".svg"
+    }
+}
