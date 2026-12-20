@@ -11,11 +11,11 @@
   “ChangYou contributors”，https://creativecommons.org/licenses/by/4.0/。
 - **生成模型**：Anything V5 的模型许可为 **CreativeML OpenRAIL-M**
   （模型卡 https://civitai.com/models/9409）。OpenRAIL-M 的使用限制继续适用于
-  上述生成图；生成图不得用于该许可禁止的用途。
+  使用 Anything V5 的生成图；生成图不得用于该许可禁止的用途。
 - **Lucide 图标**：ISC；Feather 派生部分 MIT，全文见 `assets/icons/LICENSE`。
 - 本文件与 README / THIRD_PARTY_NOTICES.md 使用同一套许可表述。
 
-## 1. 生成环境
+## 1. 生成环境（主题默认页另见 4.11）
 
 | 项目 | 值 |
 |---|---|
@@ -30,23 +30,18 @@
 | 后续处理 | Pillow 12.2.0：Lanczos 缩放、轻度色板校色、Logo 边缘 flood-fill 抠图 |
 | 未使用 | EasyNegative、ADetailer、Ultimate SD Upscale、任何云端图像服务 |
 
-生成脚本：`scripts/generate_art.py`；提示词与参数完整文档：
-`docs/art-prompts.md`。所有素材均可用脚本按 seed 复现。
-
-2026-12-08 新增的两张主题默认页使用 **ControlNet scribble_xdog**
-（模型 `control_v11p_sd15_scribble_fp16 [4e6af23e]`）加手绘布局草图，
-把人物/桌面/碟架固定在右侧、左侧留出 UI 文字空间；参数为 800×480 底图、
-34 steps、CFG 7.5、Hires 1.5×、denoise 0.44。
+原始素材流程见 `scripts/generate_art.py` 和 `docs/art-prompts.md`。
+两张主题默认页使用独立的 SDXL 流程，复现参数见第 4.11 节。
 
 ## 2. 固定提示词
 
-**Style block（所有资产，Logo 使用第 4.1 节变体）**
+**Style block（除主题默认页外，Logo 使用第 4.1 节变体）**
 
 ```text
 anime illustration, soft pastel gradient, airy light, delicate lineart, clean composition, high detail, dreamy atmosphere, no text, no watermark, no logo, no signature, no extra objects
 ```
 
-**Negative prompt（所有资产）**
+**Negative prompt（除主题默认页外）**
 
 ```text
 lowres, bad anatomy, bad hands, extra fingers, missing fingers, text, watermark, signature, jpeg artifacts, blurry, oversaturated, harsh shadows
@@ -62,8 +57,8 @@ lowres, bad anatomy, bad hands, extra fingers, missing fingers, text, watermark,
 | `hero-default.webp` | 2560×1440 | 20261306 | 26 | 7.0 | 768×432 | 无 |
 | `empty-library.webp` | 1600×1000 | 20261406 | 26 | 7.0 | 768×512 | hero 20261306 `reference_only` |
 | `default-page.webp` | 2000×1200 | 20261507 | 26 | 7.0 | 768×432 | hero 20261306 `reference_only`（旧版，保留但不再引用） |
-| `default-page-pink.webp` | 2000×800 | 2026120863 | 34 | 7.5 | 800×480 | ControlNet scribble_xdog + 布局草图 |
-| `default-page-blue.webp` | 2000×800 | 2026120861 | 34 | 7.5 | 800×480 | ControlNet scribble_xdog + 布局草图 |
+| `default-page-pink.webp` | 2000×800 | 826422 | 28 | 5.7 | 1344×640 | NoobAI XL v1.1 + LoRA 图生图 |
+| `default-page-blue.webp` | 2000×800 | 134670 | 28 | 5.7 | 1344×640 | NoobAI XL v1.1 + LoRA 图生图 |
 | `cover-fallback-01.webp` | 600×900 | 20261606 | 26 | 7.0 | 512×768 | 无 |
 | `cover-fallback-02.webp` | 600×900 | 20261707 | 26 | 7.0 | 512×768 | 无 |
 | `cover-fallback-03.webp` | 600×900 | 20261807 | 26 | 7.0 | 512×768 | 无 |
@@ -206,49 +201,64 @@ anime background, snowy shrine on a frozen lake, pale aurora in cyan and blue, f
 - Negative 追加：`people, character, crowd, frame, border, letters, words`
 - 生成图许可：CC BY 4.0（署名 ChangYou contributors）；模型许可：CreativeML OpenRAIL-M（其使用限制仍适用于生成图）
 
-### 4.11 主题默认页（2026-12-08，2000×800）
+### 4.11 主题默认页（2026-12-20，2000×800）
 
-两张图共用同一宽幅构图：左侧空墙留 UI 文字空间，右侧黑长直少女坐在电竞椅上、
-面对显示器，右边是装满实体游戏盒的立架，背后是落地窗。粉色版为晚霞，
-蓝色版为细雨。ControlNet 参数：module=`scribble_xdog`，
-model=`control_v11p_sd15_scribble_fp16 [4e6af23e]`，weight=`0.72`，
-guidance_start=`0.0`，guidance_end=`0.7`，resize_mode=`Crop and Resize`，
-control_mode=`Balanced`，pixel_perfect=`true`。底图 800×480，Hires 1.5×，
-denoise 0.44，steps 34，CFG 7.5，Euler a，clip skip 2。
+秋叶整合包 WebUI 1.10.1，本机调用 processing，仅启用内置扩展。
+`sdxl/NoobAI-XL-v1.1.safetensors [6681e8e4b1]`，Euler a，Automatic，
+1344×640，无 Hires fix。[模型卡](https://huggingface.co/Laxhar/noobai-XL-1.1)
+标注 `fair-ai-public-license-1.0-sd`。两张图的项目署名沿用第 0 节。
 
-**`default-page-pink.webp`** — Seed 2026120863
+**构图底稿** · `p3.png` · txt2img，seed 134670，24 steps，CFG 5.5
 
 ```text
-(masterpiece, best quality, ultra-detailed), anime illustration, cozy game room at sunset, warm pink and peach sunset light, glowing orange-pink sky and clouds outside the open floor-to-ceiling window, golden hour rim light, soft lens glow, dreamy atmosphere, (a beautiful anime girl with long straight black hair:1.3), seen from behind, sitting on a pink gaming chair, facing a computer monitor with a glowing screen, oversized cream knit sweater, headphones around her neck, wooden desk with keyboard and mouse, a tall floor-standing shelf filled with colorful physical game cases and game boxes on the right, left third is a plain empty wall washed by soft light, soft warm monitor glow, detailed hair strands, detailed knit texture, cinematic lighting, depth of field, no text, no logo
+masterpiece, best quality, very aesthetic, absurdres, anime illustration, asymmetrical composition, panoramic view, from behind, three-quarter rear view, 1girl, solo, adult woman, silver hair, long hair, bangs, black headphones, oversized white hoodie, black leggings, sitting, leaning back, relaxed, knees up, in a black gaming chair, side profile, facing left, looking at a (large glowing computer monitor displaying a fantasy landscape:1.25), keyboard, desk, cozy bedroom, potted plant, large window, cityscape, pink sunset, beautiful pink clouds, golden hour, pastel pink sky, warm sunlight, rim light, dust motes, cinematic lighting, detailed background, soft shading
+Negative prompt: worst quality, low quality, lowres, bad anatomy, bad hands, extra fingers, extra limbs, multiple girls, text, signature, watermark, logo, blurry, split screen, looking at viewer, close-up, nsfw
 ```
 
-Negative：
+场景和面部精修均使用本机 LoRA `BishoujoMangekyou_ILXL.safetensors [4d92a9bd63cb]`，
+权重 0.55。LoRA 文件不随项目分发，许可与来源尚未独立核实。
+
+**粉色晚霞** · `default-page-pink.webp` · img2img，输入 p3.png，seed 826422，28 steps，CFG 5.7，denoise 0.68
 
 ```text
-lowres, worst quality, low quality, bad anatomy, bad hands, extra fingers, missing fingers, deformed, blurry, jpeg artifacts, text, watermark, signature, logo, letters, words, readable text, books, bookshelf, multiple girls, face visible, looking at viewer, cleavage, nsfw, frame, border, blue, rain, wet, overcast, grey, night, sci-fi, grid, space, stars, neon lines, plant, picture frame, speakers, red hair, brown hair, pink hair, teal chair, harsh shadows, oversaturated
+masterpiece, best quality, highly detailed visual novel cg, painterly, hand drawn, wide shot, scenery, soft watercolor washes, delicate lineart, cel shading, gouache background, pastel colors, beautiful lighting, subtle ambient occlusion, 1girl, solo, adult woman, (very long straight black hair:1.3), blunt bangs, black headphones, oversized ivory knit sweater, long dark pleated skirt, black tights, (hugging own knees:1.25), curled up in a gaming chair, feet tucked under, relaxed, (side profile:1.25), facing left, from behind, looking at (computer screen displaying a moonlit fantasy landscape:1.2), glowing monitor, keyboard, wooden desk, mug, books, houseplant, big window, pink sunset clouds, distant city lights, clouds, curtains, wind, warm reflected light, soft shadows, slice of life, quiet atmosphere <lora:BishoujoMangekyou_ILXL:0.55>
+Negative prompt: worst quality, low quality, lowres, bad anatomy, bad hands, extra fingers, extra limbs, multiple girls, text, signature, watermark, logo, blurry, split screen, looking at viewer, close-up, nsfw, bare feet, toes, shoes, feet, legs hanging down, short hair, white hair, silver hair, 3d, render, glossy, neon, oversaturated, photorealistic, realistic, lens flare, bloom, multiple monitors
 ```
 
-**`default-page-blue.webp`** — Seed 2026120861
+**蓝色细雨** · `default-page-blue.webp` · img2img，seed 134670，28 steps，CFG 5.7，denoise 0.51
+
+用未裁切的粉色精修图 ink5.png 做冷色引导。对每个像素取 Qt qGray 亮度 L，
+将 RGB 向 (0.62L, 0.89L, 1.05L + 20) 线性插值，四舍五入并限制到 0–255。
+权重为 `max(clamp((R-B+35)/50), 0.85*clamp((245-y)/100))`，
+clamp 范围为 0–1，y 从顶部 0 开始。
+用 mask.cpp 在脸部恢复部分暖色，生成 night.png 和人物保护蒙版 window.png，蒙版羽化 10 px，蒙版内容选原图，整图处理。
 
 ```text
-(masterpiece, best quality, ultra-detailed), anime illustration, cozy game room at blue hour, heavy rain outside, water droplets and rain streaks on the floor-to-ceiling window, blurred city bokeh, cool blue and grey palette, a beautiful anime girl with long straight black hair, seen from behind, sitting on a pastel gaming chair, facing a computer monitor, oversized cream knit sweater, headphones around her neck, wooden desk with keyboard and mouse, a tall floor-standing shelf filled with colorful physical game cases and game boxes on the right, left third is a plain wall with soft light, soft cyan monitor glow, wet reflections, detailed hair strands, detailed knit texture, cinematic lighting, depth of field, no text, no logo
+(raindrops and delicate rain streaks on window glass:1.35), rainy blue hour, misty city skyline, masterpiece, best quality, highly detailed visual novel cg, painterly, hand drawn, wide shot, scenery, soft watercolor washes, delicate lineart, cel shading, gouache background, pastel colors, beautiful lighting, subtle ambient occlusion, 1girl, solo, adult woman, (very long straight black hair:1.3), blunt bangs, black headphones, oversized ivory knit sweater, long dark pleated skirt, black tights, (hugging own knees:1.25), curled up in a gaming chair, feet tucked under, relaxed, (side profile:1.25), facing left, from behind, looking at (computer screen displaying a moonlit fantasy landscape:1.2), glowing monitor, keyboard, wooden desk, mug, books, houseplant, big window, (rainy night:1.25), distant city lights in fog, rain running down the glass, curtains, cool reflected light, soft shadows, slice of life, quiet atmosphere <lora:BishoujoMangekyou_ILXL:0.55>
+Negative prompt: worst quality, low quality, lowres, bad anatomy, bad hands, extra fingers, extra limbs, multiple girls, text, signature, watermark, logo, blurry, split screen, looking at viewer, close-up, nsfw, bare feet, toes, shoes, feet, legs hanging down, short hair, white hair, silver hair, 3d, render, glossy, neon, oversaturated, photorealistic, realistic, lens flare, bloom, multiple monitors, sunset, sun, pink clouds, sunrise, sunny
 ```
 
-Negative：
+**面部精修** · 局部重绘，seed 231650，26 steps，CFG 5.8，denoise 0.62，LoRA 0.55
+
+从 ink5.png 的 (648,132) 截取 192×192 像素并放大到 768×768。
+在刘海下缘、眼睛、脸颊与嘴角区域使用 expression.png 蒙版，羽化 10 px，
+蒙版内容选原图，处理整个裁片。两个主题保留 joy1.png 的眼神，嘴部换用下述闭口微笑版本，
+细雨版降低肤色暖度，分别匹配显示器底色，保持原有视线与姿势。
 
 ```text
-lowres, worst quality, low quality, bad anatomy, bad hands, extra fingers, missing fingers, deformed, blurry, jpeg artifacts, text, watermark, signature, logo, letters, words, readable text, books, bookshelf, multiple girls, face visible, looking at viewer, cleavage, nsfw, frame, border, pink, sunset, warm light, orange, sci-fi, grid, space, stars, neon lines, plant, harsh shadows, oversaturated
+masterpiece, best quality, visual novel cg, close up, 1girl, solo, adult woman, beautiful anime face, side profile, facing left, (joyful smile:1.35), (open mouth smile:1.15), happy, excited, bright sparkling amber eye, eye highlights, blush, looking ahead at computer screen, very long straight black hair, blunt bangs, black headphones, soft pastel light, delicate lineart, soft cel shading <lora:BishoujoMangekyou_ILXL:0.55>
+Negative prompt: worst quality, low quality, deformed, sad, crying, tears, frown, bored, angry, worried, expressionless, gloomy, sleepy, looking at viewer, bad eyes, text, watermark, nsfw, tongue out, teeth, realistic, 3d
 ```
 
-- 生成图许可：CC BY 4.0（署名 ChangYou contributors）；模型许可：CreativeML OpenRAIL-M（其使用限制仍适用于生成图）
+**闭口微笑** · 第二张局部图 joy3.png 使用同一裁片与蒙版，seed 54671，
+denoise 0.74，LoRA 0.45。将上面提示词中的 `(open mouth smile:1.15)`
+替换为 `upturned mouth, cheerful smile`，其余采样参数与负面词不变。
+仅融合嘴部区域，减小笑容弧度，淡化脸颊红晕。
 
-**后期修正（2026-12-08）**：原生成图的显示器屏幕是半透明的，和背后窗景/条纹墙融在一起。
-最终素材用 Pillow + 低强度 img2img 做了局部后期：粉色版移除左侧多出的斜屏并重建墙面；
-显示器改成不透明深色游戏屏（厚黑边框、阴影、纯图形 UI，无文字），并用人物轮廓
-蒙版压到人物后面。人物在 img2img（denoise 0.42，seed 2026120921）下重绘为
-**黑长直 + 浅色针织外套**，头发与外套有清晰分离。蓝色版由同一张粉色成图做
-**冷色双色调 + 轻微雨滴**，保证构图、发型、外套关系完全一致。
-因此上表的 seed/prompt 对应原始生成图，最终 WebP 是在其上的确定性后期结果。
+两张原图分别为 ink5.png 和 wash4.png，取左上角为 (0,64) 的 1110×444 区域。
+压低高亮青色的饱和度和亮度，再用 Qt SmoothTransformation 放大至 2000×800，
+按原坐标融合脸部后以 WebP 质量 95 输出。本机中间文件、参数 JSON、
+裁片工具 crop.cpp 和合成工具 smile.cpp 位于 `assets/raw/evening/`，未随仓库分发。
 
 ## 5. 图标（非 AI 生成）
 

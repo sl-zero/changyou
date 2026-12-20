@@ -168,35 +168,11 @@ no characters, no people, no text
 缩到 24–48px 后只剩粉色色块，不适合作为装饰层。为保持性能与画面干净，
 本版本不启用装饰粒子；Hero 与封面中的花瓣已由插画本身提供。
 
-### 4.7 主题默认页（2026-12-08，2000×800）
+### 4.7 主题默认页（2026-12-20，2000×800）
 
-默认页改为随主色调切换的两张 2.5:1 插画。构图由手绘布局草图 +
-ControlNet `scribble_xdog`（`control_v11p_sd15_scribble_fp16 [4e6af23e]`，
-weight 0.72，guidance 0.0–0.7）锁定：左侧空墙留 UI 文字空间，右侧黑长直
-少女坐在电竞椅上面对显示器，右边是实体游戏盒立架，背后落地窗。
-参数：800×480，34 steps，CFG 7.5，Euler a，clip skip 2，Hires 1.5×，
-denoise 0.44；Pillow 居中/偏低裁切到 2.5:1 后 Lanczos 放大到 2000×800。
-
-粉色（`default-page-pink.webp`，seed 2026120863）：
-
-```text
-(masterpiece, best quality, ultra-detailed), anime illustration, cozy game room at sunset, warm pink and peach sunset light, glowing orange-pink sky and clouds outside the open floor-to-ceiling window, golden hour rim light, soft lens glow, dreamy atmosphere, (a beautiful anime girl with long straight black hair:1.3), seen from behind, sitting on a pink gaming chair, facing a computer monitor with a glowing screen, oversized cream knit sweater, headphones around her neck, wooden desk with keyboard and mouse, a tall floor-standing shelf filled with colorful physical game cases and game boxes on the right, left third is a plain empty wall washed by soft light, soft warm monitor glow, detailed hair strands, detailed knit texture, cinematic lighting, depth of field, no text, no logo
-```
-
-蓝色（`default-page-blue.webp`，seed 2026120861）：
-
-```text
-(masterpiece, best quality, ultra-detailed), anime illustration, cozy game room at blue hour, heavy rain outside, water droplets and rain streaks on the floor-to-ceiling window, blurred city bokeh, cool blue and grey palette, a beautiful anime girl with long straight black hair, seen from behind, sitting on a pastel gaming chair, facing a computer monitor, oversized cream knit sweater, headphones around her neck, wooden desk with keyboard and mouse, a tall floor-standing shelf filled with colorful physical game cases and game boxes on the right, left third is a plain wall with soft light, soft cyan monitor glow, wet reflections, detailed hair strands, detailed knit texture, cinematic lighting, depth of field, no text, no logo
-```
-
-完整负面词和逐图记录见 `assets/CREDITS.md` 第 4.11 节。
-
-**最终后期**：原图的显示器屏幕是半透明的，会和背后窗景/条纹墙融合。最终 WebP
-用 Pillow 将屏幕覆盖为不透明深色游戏屏，补厚黑边框、阴影、玻璃高光和纯图形
-UI；再用人物轮廓蒙版把显示器压到人物后面，让头发/手臂遮住屏幕右缘；粉色版
-同时移除左侧多出的斜屏并重建墙面。人物用 denoise 0.42 的 img2img 重绘为
-黑长直 + 浅色针织外套（seed 2026120921）；蓝色版由同一构图做冷色双色调 +
-轻微雨滴。seed/prompt 对应原始生成图，最终成图是上述确定性后期结果。
+这两张图使用秋叶整合包中的 NoobAI XL v1.1，独立于上面的 Anything V5 流程。
+先生成构图底稿，再用 BishoujoMangekyou_ILXL（0.55）精修黑长直抱膝姿态和两种天气。完整提示词、种子、
+冷色处理和裁切参数见 [素材记录第 4.11 节](../assets/CREDITS.md#411-主题默认页2026-12-202000800)。
 
 ## 5. 目标尺寸与输出
 

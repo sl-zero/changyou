@@ -101,16 +101,16 @@
 
 - 文件：`assets/images/*.webp`、`assets/images/logo-emblem.png`（以及由其生成的
   `assets/icons/changyou.ico`）
-- 生成方式：本机 AUTOMATIC1111 Stable Diffusion WebUI 1.10.1，模型 Anything V5
-  （SD1.5），本地生成；未使用云端图像服务。
-- 模型许可：**CreativeML OpenRAIL-M**
+- 生成方式：本机 AUTOMATIC1111 Stable Diffusion WebUI 1.10.1。
+  两张主题默认页使用 NoobAI XL v1.1 和本地 LoRA `BishoujoMangekyou_ILXL`，其余插画使用 Anything V5（SD1.5）。LoRA 不随项目分发，其许可尚未独立核实。
+- Anything V5 模型许可：**CreativeML OpenRAIL-M**
   - 模型卡：https://civitai.com/models/9409
   - 许可证：https://huggingface.co/spaces/CompVis/stable-diffusion-license
 - 生成图许可：本项目将上述生成图按 **CC BY 4.0** 提供（署名：ChangYou
-  contributors，https://creativecommons.org/licenses/by/4.0/），同时继续遵守
-  OpenRAIL-M 的使用限制；不得用于 OpenRAIL-M 禁止的用途。
+  contributors，https://creativecommons.org/licenses/by/4.0/）。
+  Anything V5 生成图继续遵守 OpenRAIL-M 的使用限制。
+  NoobAI XL v1.1 的[模型卡](https://huggingface.co/Laxhar/noobai-XL-1.1)标注为 `fair-ai-public-license-1.0-sd`。
 - 完整模型、seed、prompt、参数、后处理与已知瑕疵：`assets/CREDITS.md`
-  （每个资产的许可行同样写为“生成图 CC BY 4.0 + 模型 OpenRAIL-M”）；
   提示词文档：`docs/art-prompts.md`。
 - 原始未裁切变体保存在 `assets/raw/`（gitignored，不随仓库/发行版分发）。
 

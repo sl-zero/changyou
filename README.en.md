@@ -158,5 +158,6 @@ Application code is licensed under **GNU GPL v3.0**; see [LICENSE](LICENSE) and
 [COPYRIGHT](COPYRIGHT). Qt is used under LGPL-3.0 with dynamic linking.
 Third-party notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md);
 art provenance and model/license details are in [assets/CREDITS.md](assets/CREDITS.md).
-The generated artwork is provided under CC BY 4.0 and remains subject to the
-CreativeML OpenRAIL-M model restrictions.
+Generated artwork is provided under CC BY 4.0. The sunset and rain themes use
+NoobAI XL v1.1 with a style LoRA. The other illustrations use Anything V5 and
+remain subject to CreativeML OpenRAIL-M restrictions.

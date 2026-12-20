@@ -145,5 +145,6 @@ docs/       架构、演示脚本、美术生成记录
 应用代码以 **GNU GPL v3.0** 发布，见 [LICENSE](LICENSE) 与
 [COPYRIGHT](COPYRIGHT)。Qt 以 LGPL-3.0 动态链接。第三方声明见
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)；素材来源、模型与许可见
-[assets/CREDITS.md](assets/CREDITS.md)。生成图按 CC BY 4.0 提供，并继续受
-CreativeML OpenRAIL-M 的使用限制约束。
+[assets/CREDITS.md](assets/CREDITS.md)。生成图按 CC BY 4.0 提供。
+晚霞、细雨主题使用 NoobAI XL v1.1 与风格 LoRA。其余插画使用 Anything V5，
+继续遵守 CreativeML OpenRAIL-M 的使用限制。
