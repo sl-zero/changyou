@@ -1,0 +1,82 @@
+name: Publish ChangYou 0.1.0 artwork update
+on:
+  push:
+    branches: [release/0.1.0-artwork-b002e81]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: b002e81e061255fa461f4a6aa66f8ee538692010
+          persist-credentials: false
+      - name: Prepare Qt and GoogleTest
+        run: |
+          ./scripts/install-qt.ps1
+          ./scripts/fetch-googletest.ps1
+      - name: Build and test Windows x64
+        run: |
+          $env:PATH = "C:/Qt/6.8.3/msvc2022_64/bin;$env:PATH"
+          ./scripts/deploy.ps1
+          ctest --test-dir build -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { throw "Tests failed" }
+          if (Get-ChildItem dist/changyou -File -Recurse | Where-Object Length -eq 0) { throw "Empty file" }
+          Compress-Archive -Path dist/changyou -DestinationPath ChangYou-0.1.0-windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portable
+          path: ChangYou-0.1.0-windows-x64.zip
+          retention-days: 1
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: portable
+      - name: Attach update and refresh bilingual notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: sl-zero/changyou
+          NOTES: |
+            # 畅游 v0.1.0
+            
+            面向 Windows 的本地游戏启动器。使用 C++20、Qt 6 和 Win32 开发，支持游戏库管理、进程树计时、存档定位与备份还原。
+            
+            ## 下载与运行
+            
+            - [下载 Windows x64 便携版（晚霞与细雨主题更新）](https://github.com/sl-zero/changyou/releases/download/v0.1.0/ChangYou-0.1.0-windows-x64.zip)
+            - 支持 Windows 10 22H2 及以上版本和 Windows 11。解压整个文件夹后运行 `changyou.exe`。
+            - 如需将数据保存在程序目录，在 `changyou.exe` 旁新建空文件 `portable.flag`。
+            - 本次更新对应 [源码 b002e81](https://github.com/sl-zero/changyou/commit/b002e81e061255fa461f4a6aa66f8ee538692010)。原版压缩包仍保留在下方附件中。
+            - 更新包 SHA-256 为 `__HASH__`。
+            
+            ## 功能与实现
+            
+            - **游戏库**支持异步扫描、封面预览、搜索和收藏。悬停预览，单击固定，双击启动。
+            - **游玩计时**使用 Win32 Job Object 跟踪启动器及其子进程，游戏本体退出后结算时长。少于 10 秒的会话不计入统计。
+            - **存档定位**比较运行前后的目录快照，按文件特征、修改时间和游戏名称对候选路径评分。用户也可以手动指定目录。
+            - **备份与还原**使用 ZIP 和清单记录存档，校验解压路径，还原前自动创建快照。游戏运行时禁止备份和还原。
+            - **主题切换**提供樱花粉晚霞和浅蓝细雨两套首页插画。
+            
+            ## 测试与许可
+            
+            使用 GoogleTest 和 CTest 进行自动化测试，Debug 和 Release 构建均通过 41 项测试。仅处理本地存档，不读取 Steam 或 Epic 云存档。
+            
+            应用代码采用 GPL-3.0，Qt 以 LGPL-3.0 动态链接。详见[第三方声明](https://github.com/sl-zero/changyou/blob/b002e81e061255fa461f4a6aa66f8ee538692010/THIRD_PARTY_NOTICES.md)与[素材来源](https://github.com/sl-zero/changyou/blob/b002e81e061255fa461f4a6aa66f8ee538692010/assets/CREDITS.md)。
+            
+            ## English
+            
+            ChangYou is a Windows game launcher built with C++20, Qt 6 and Win32. It tracks play time across process trees, ranks local save folders using before-and-after snapshots, and creates a backup before restoring files. This update refreshes the sunset and rain illustrations. Extract the Windows x64 package and run `changyou.exe`.
+        run: |
+          set -euo pipefail
+          file=ChangYou-0.1.0-windows-x64.zip
+          hash=$(sha256sum "$file" | cut -d' ' -f1)
+          printf '%s\n' "$NOTES" | sed "s/__HASH__/$hash/g" > notes.md
+          gh release upload v0.1.0 "$file"
+          gh release edit v0.1.0 --notes-file notes.md
