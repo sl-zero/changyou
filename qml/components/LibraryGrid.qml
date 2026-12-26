@@ -207,7 +207,7 @@ Item {
             }
         }
 
-        // ---- Empty library: illustration + add CTA --------------------
+        // ---- Empty library: illustration + drop instructions --------------------
         Rectangle {
             visible: root.emptyKind === "library"
             anchors.centerIn: parent
@@ -245,10 +245,10 @@ Item {
                 Column {
                     width: parent.width - 210 - 16
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: 6
+                    spacing: 12
 
                     Text {
-                        text: qsTr("书架还是空的")
+                        text: qsTr("拖入你的第一款游戏")
                         color: Theme.text
                         font.family: Theme.displayFamily
                         font.pixelSize: 18
@@ -257,54 +257,13 @@ Item {
 
                     Text {
                         width: parent.width
-                        text: qsTr("添加第一款游戏，或把 exe / 文件夹拖进窗口。")
+                        text: qsTr("把 .exe 或游戏文件夹拖进窗口，\n也可以点击左侧的「添加游戏」。")
                         color: Theme.textSecondary
                         font.family: Theme.fontFamily
                         font.pixelSize: Theme.fontCaption
                         wrapMode: Text.Wrap
                     }
 
-                    Button {
-                        id: emptyAddButton
-                        implicitWidth: 116
-                        implicitHeight: 32
-                        padding: 0
-                        text: qsTr("添加游戏")
-                        onClicked: root.addGameRequested()
-
-                        contentItem: Row {
-                            anchors.centerIn: parent
-                            spacing: 6
-
-                            AppIcon {
-                                anchors.verticalCenter: parent.verticalCenter
-                                color: Theme.white
-                                iconSize: 14
-                                name: "plus"
-                            }
-
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: emptyAddButton.text
-                                color: Theme.white
-                                font.family: Theme.fontFamily
-                                font.pixelSize: Theme.fontCaption
-                                font.bold: true
-                            }
-                        }
-
-                        background: Rectangle {
-                            radius: Theme.radiusButton
-                            color: emptyAddButton.down
-                                ? Theme.accentStrongPressed
-                                : (emptyAddButton.hovered
-                                    ? Theme.accentStrongHover : Theme.accentStrong)
-
-                            Behavior on color {
-                                ColorAnimation { duration: Theme.hoverMs }
-                            }
-                        }
-                    }
                 }
             }
         }

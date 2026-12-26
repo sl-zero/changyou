@@ -413,8 +413,7 @@ Window {
                             Layout.minimumHeight: Theme.heroMinHeight
                             gameCount: App.totalGameCount
                             favoriteCount: App.favoriteCount
-                            onAddGameRequested: addDialog.openEmpty()
-                            onMoreRequested: toast.show(qsTr("更多操作将在后续版本开放"))
+                            onMoreRequested: (x, y) => root.openGameContextMenu(App.heroGameId, x, y)
                             onLocateSaveRequested: (gameId) =>
                                 saveWizardDialog.openFor(gameId)
                             onRepointRequested: (gameId) =>
@@ -457,6 +456,7 @@ Window {
                                         Item { Layout.fillWidth: true }
 
                                         Text {
+                                            visible: App.totalGameCount > 0 && workspace.width > 900
                                             text: qsTr("拖入 exe 或文件夹即可添加")
                                             color: Theme.textMuted
                                             font.family: Theme.fontFamily
@@ -543,7 +543,7 @@ Window {
         Rectangle {
             anchors.fill: parent
             radius: Theme.windowRadius
-            color: "#22FF8FB1"
+            color: Qt.alpha(Theme.accent, 0.15)
             border.width: 2
             border.color: Theme.accent
             visible: dropArea.containsDrag

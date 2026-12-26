@@ -95,3 +95,46 @@ TEST(SaveSnapshot, ModifiedUnrelatedDirIsNotEmitted) {
   }
   EXPECT_TRUE(r.value.empty());
 }
+
+TEST(SaveSnapshot, CountsOverlappingRootsOnceAndRanksBeyondSampleCap) {
+  TempDir tmp;
+  const auto game = tmp.path() / "game";
+  const auto dir = game / "001";
+  for (int i = 0; i < 14; ++i)
+    writeFile(dir / ("asset" + std::to_string(i) + ".txt"), "x");
+  writeFile(game / "002" / "preferences.json", "{}");
+  cy::SnapshotOptions opts;
+  opts.roots = {cy::path::toUtf8(game), cy::path::toUtf8(dir)};
+  cy::SaveSnapshot snap;
+  ASSERT_TRUE(snap.captureBefore(opts, 0).ok);
+  writeFile(dir / "slot.RMMZSAVE", "123");
+  auto found = snap.findCandidates(opts, 0, "");
+  ASSERT_TRUE(found.ok);
+  ASSERT_EQ(found.value.size(), 2u);
+  const auto& winner = found.value.front();
+  EXPECT_EQ(winner.dirName, "001");
+  EXPECT_EQ(winner.fileCount, 15);
+  EXPECT_EQ(winner.sizeBytes, 17u);
+  EXPECT_EQ(winner.saveLikeCount, 1);
+  EXPECT_EQ(winner.sampleFiles.size(), 10u);
+  EXPECT_TRUE(winner.changedSave);
+  EXPECT_FALSE(found.value.back().changedSave);
+  EXPECT_GT(winner.score, found.value.back().score);
+}
+
+TEST(SaveSnapshot, DetectsWriteEvenWhenTimestampPredatesCutoff) {
+  TempDir tmp;
+  const auto dir = tmp.path() / "001";
+  writeFile(dir / "slot.sav", "a");
+  cy::SnapshotOptions opts;
+  opts.roots = {cy::path::toUtf8(dir)};
+  cy::SaveSnapshot snap;
+  ASSERT_TRUE(snap.captureBefore(opts, 0).ok);
+  writeFile(dir / "slot.sav", "abc");
+  // Ignore all timestamp evidence to isolate directory notifications.
+  auto found = snap.findCandidates(opts, UINT64_MAX, "");
+  ASSERT_TRUE(found.ok);
+  ASSERT_EQ(found.value.size(), 1u);
+  EXPECT_TRUE(found.value.front().changedSave);
+  EXPECT_TRUE(found.value.front().modifiedDuringSession);
+}

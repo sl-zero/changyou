@@ -95,7 +95,9 @@ void walkRoots(const SnapshotOptions& options, OnDir&& onDir, OnFile&& onFile) {
 
   const int maxDepth = options.maxDepth < 0 ? 0 : options.maxDepth;
 
+  int rootIndex = 0;
   for (const std::string& rootUtf8 : options.roots) {
+    ++rootIndex;
     const std::filesystem::path root = path::fromUtf8(rootUtf8);
     FileMeta rootMeta;
     if (!queryFileMeta(root, &rootMeta)) continue;  // missing or unreadable
@@ -133,7 +135,7 @@ void walkRoots(const SnapshotOptions& options, OnDir&& onDir, OnFile&& onFile) {
         }
 
         if (!isDir) {
-          onFile(entry.path(), entry.path().parent_path());
+          onFile(entry.path(), entry.path().parent_path(), rootIndex);
           it.increment(ec);
           continue;
         }
@@ -173,6 +175,9 @@ struct DirInfo {
   int fileCount = 0;
   uint64_t sizeBytes = 0;
   int saveLikeCount = 0;
+  int countedRoot = 0;
+  std::string changedSave;
+  bool observedWrite = false;
   bool created = false;
   bool modified = false;
   std::vector<std::string> sampleFiles;
@@ -182,6 +187,7 @@ struct DirInfo {
 
 VoidResult SaveSnapshot::captureBefore(const SnapshotOptions& options,
                                        uint64_t /*startFileTime*/) {
+  watch_.reset();
   knownDirs_.clear();
   walkRoots(
       options,
@@ -189,7 +195,8 @@ VoidResult SaveSnapshot::captureBefore(const SnapshotOptions& options,
         knownDirs_.insert(path::normalizeForCompare(path::toUtf8(dir)));
       },
       [](const std::filesystem::path& /*file*/,
-         const std::filesystem::path& /*parent*/) {});
+         const std::filesystem::path& /*parent*/, int /*root*/) {});
+  watch_ = std::make_unique<SaveWatch>(options.roots);
   return VoidResult::success();
 }
 
@@ -198,6 +205,7 @@ Result<std::vector<SaveCandidate>> SaveSnapshot::findCandidates(
     const std::string& gameName) const {
   std::unordered_map<std::string, DirInfo> dirs;
   const bool haveBaseline = !knownDirs_.empty();
+  const auto* observed = watch_ ? &watch_->stop() : nullptr;
 
   // weakly_canonical + case folding is comparatively expensive. The walker
   // visits many files per directory, so normalize each directory once and
@@ -234,7 +242,7 @@ Result<std::vector<SaveCandidate>> SaveSnapshot::findCandidates(
         info.created = haveBaseline && !knownDirs_.contains(key);
       },
       [&](const std::filesystem::path& file,
-          const std::filesystem::path& parent) {
+          const std::filesystem::path& parent, int rootIndex) {
         FileMeta meta;
         if (!queryFileMeta(file, &meta)) return;  // vanished/unreadable
         if ((meta.attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) return;
@@ -242,6 +250,10 @@ Result<std::vector<SaveCandidate>> SaveSnapshot::findCandidates(
         const std::string& key = keyForDir(parent);
         DirInfo& info = ensureDir(key, parent);
 
+        // Overlapping roots may reach the same directory at different depths.
+        // Count its direct files once, without pruning deeper traversal.
+        if (!info.countedRoot) info.countedRoot = rootIndex;
+        if (info.countedRoot != rootIndex) return;
         ++info.fileCount;
         info.sizeBytes += meta.size;
 
@@ -253,6 +265,18 @@ Result<std::vector<SaveCandidate>> SaveSnapshot::findCandidates(
         if (dot != std::string::npos &&
             isSaveLikeExtension(name.substr(dot))) {
           ++info.saveLikeCount;
+          if (isDedicatedSaveExtension(name.substr(dot))) {
+            const bool event = observed && !observed->empty() &&
+                observed->contains(path::normalizeForCompare(path::toUtf8(file)));
+            if (event || meta.lastWrite >= startFileTime) {
+              info.modified = true;
+              if (info.changedSave.empty() || (event && !info.observedWrite) ||
+                  (event == info.observedWrite && name < info.changedSave)) {
+                info.changedSave = name;
+                info.observedWrite = event;
+              }
+            }
+          }
         }
         // Overwriting a file updates its last-write time even when the parent
         // directory's mtime stays unchanged.
@@ -286,17 +310,23 @@ Result<std::vector<SaveCandidate>> SaveSnapshot::findCandidates(
     candidate.createdDuringSession = info.created;
     candidate.modifiedDuringSession = info.modified;
     candidate.sampleFiles = std::move(info.sampleFiles);
+    candidate.saveLikeCount = info.saveLikeCount;
+    candidate.changedSave = !info.changedSave.empty();
+    if (candidate.changedSave) {
+      candidate.evidence.push_back(
+          (info.observedWrite ? "检测到写入 " : "近期修改 ") + info.changedSave);
+    }
 
     if (candidate.createdDuringSession) {
       candidate.evidence.emplace_back("本次新建");
     }
-    if (candidate.modifiedDuringSession) {
+    if (candidate.modifiedDuringSession && !candidate.changedSave) {
       candidate.evidence.emplace_back("本次修改");
     }
     if (info.saveLikeCount > 0) {
       candidate.evidence.push_back("包含 " +
                                    std::to_string(info.saveLikeCount) +
-                                   " 个存档文件");
+                                   " 个可能的存档文件");
     }
     if (pathHasGame) {
       candidate.evidence.emplace_back("路径含游戏名");

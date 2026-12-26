@@ -13,8 +13,7 @@ Item {
 
     property int gameCount: 0
     property int favoriteCount: 0
-    signal addGameRequested()
-    signal moreRequested()
+    signal moreRequested(real sceneX, real sceneY)
     // Emitted when the current game has no save location yet; Main opens the
     // save-location wizard.
     signal locateSaveRequested(string gameId)
@@ -237,8 +236,7 @@ Item {
             }
         }
 
-        // Light scrim: keeps the dark headline readable over the left art
-        // while leaving the right-hand library pavilion visible.
+        // Keep the right side clear for the character and window.
         Rectangle {
             id: defaultScrim
             anchors.fill: parent
@@ -256,15 +254,15 @@ Item {
                 orientation: Gradient.Horizontal
                 GradientStop {
                     position: 0.0
-                    color: Qt.rgba(255 / 255, 247 / 255, 251 / 255, 0.86)
+                    color: Qt.alpha(Theme.bgTop, 0.97)
                 }
                 GradientStop {
-                    position: 0.42
-                    color: Qt.rgba(238 / 255, 245 / 255, 1, 0.46)
+                    position: 0.31
+                    color: Qt.alpha(Theme.bgMid, 0.82)
                 }
                 GradientStop {
-                    position: 0.68
-                    color: Qt.rgba(232 / 255, 247 / 255, 1, 0.0)
+                    position: 0.62
+                    color: Qt.alpha(Theme.bgMid, 0)
                 }
             }
         }
@@ -464,138 +462,84 @@ Item {
                     leftMargin: 40
                     verticalCenter: parent.verticalCenter
                 }
-                spacing: 10
+                spacing: 14
 
-                Text {
-                    text: qsTr("欢迎回来")
-                    color: Theme.textSecondary
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.fontCaption
-                    font.letterSpacing: 2
+                Row {
+                    spacing: 10
+                    Rectangle {
+                        width: 24
+                        height: 2
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: Theme.accentStrong
+                    }
+                    Text {
+                        text: Theme.blueAccent ? "RAINY  HOUR" : "AFTERGLOW"
+                        color: Theme.accentStrong
+                        font.family: "Segoe UI"
+                        font.bold: true
+                        font.pixelSize: Theme.fontCaption
+                        font.letterSpacing: 2.5
+                    }
                 }
 
                 Text {
-                    width: Math.min(560, surface.width * 0.64)
-                    text: qsTr("把喜欢的游戏，收进一个轻盈的书架")
-                    color: Theme.text
+                    text: panel.gameCount ? qsTr("今天，想玩什么？") : qsTr("故事从这里开始")
                     font.family: Theme.displayFamily
-                    font.pixelSize: surface.width < 900 ? 30 : Theme.fontHero
+                    font.pixelSize: Math.min(42, Math.floor(surface.width * 0.037))
                     font.bold: true
-                    wrapMode: Text.Wrap
-                    lineHeight: Theme.lineHeight
-                    lineHeightMode: Text.ProportionalHeight
+                    color: Theme.text
                 }
 
                 Text {
-                    width: Math.min(560, surface.width * 0.64)
-                    text: panel.gameCount > 0
-                        ? qsTr("共 %1 款游戏 · 收藏 %2 款 · 拖入 exe 或文件夹即可添加")
-                            .arg(panel.gameCount).arg(panel.favoriteCount)
-                        : qsTr("还没有游戏 · 添加第一款，或把 exe / 文件夹拖进来")
+                    text: panel.gameCount
+                          ? qsTr("已收录 %1 款游戏，收藏了 %2 款").arg(panel.gameCount).arg(panel.favoriteCount)
+                          : qsTr("把喜欢的游戏，收进自己的游戏库。")
                     color: Theme.textSecondary
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontBody
-                    wrapMode: Text.Wrap
                 }
 
-                Button {
-                    id: heroAddButton
-                    text: qsTr("添加游戏")
-                    implicitWidth: 124
-                    implicitHeight: 40
-                    padding: 0
-                    onClicked: panel.addGameRequested()
+                Item { width: 1; height: 2 }
+                Rectangle {
+                    width: 202
+                    height: 42
+                    radius: height / 2
+                    color: Qt.alpha(Theme.dialogBg, 0.92)
+                    border.color: Theme.white
 
-                    contentItem: Text {
-                        text: heroAddButton.text
-                        color: Theme.white
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Theme.fontBody
-                        font.bold: true
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                    }
-
-                    background: Rectangle {
-                        radius: Theme.radiusButton
-                        color: heroAddButton.down
-                            ? Theme.accentStrongPressed
-                            : (heroAddButton.hovered
-                                ? Theme.accentStrongHover : Theme.accentStrong)
-
-                        Behavior on color {
-                            ColorAnimation {
-                                duration: Theme.hoverMs
-                                easing.type: Easing.OutCubic
+                    Row {
+                        anchors.centerIn: parent
+                        Repeater {
+                            model: [qsTr("樱色晚霞"), qsTr("雨幕蓝调")]
+                            delegate: Button {
+                                id: sceneButton
+                                required property int index
+                                required property string modelData
+                                readonly property bool activeScene: Theme.blueAccent === (index === 1)
+                                width: 97
+                                height: 34
+                                text: modelData
+                                Accessible.checkable: true
+                                Accessible.checked: activeScene
+                                onClicked: App.setBlueAccent(index === 1)
+                                background: Rectangle {
+                                    radius: height / 2
+                                    color: sceneButton.activeScene ? Theme.accentStrong
+                                         : sceneButton.hovered ? Theme.accentSoft : "transparent"
+                                    border.width: sceneButton.visualFocus ? 2 : 0
+                                    border.color: Theme.text
+                                    Behavior on color { ColorAnimation { duration: Theme.hoverMs } }
+                                }
+                                contentItem: Text {
+                                    text: sceneButton.text
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                    color: sceneButton.activeScene ? Theme.white : Theme.textSecondary
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 13
+                                    font.bold: sceneButton.activeScene
+                                }
                             }
-                        }
-                    }
-                }
-            }
-
-            // Collection summary sits on the page art itself now that the
-            // default-page image is a full-bleed background. The total count
-            // is the whole library; favorites are reported separately.
-            Rectangle {
-                id: statsCard
-
-                width: 206
-                height: 92
-                radius: Theme.radiusCard
-                anchors {
-                    right: parent.right
-                    rightMargin: 36
-                    bottom: parent.bottom
-                    bottomMargin: 24
-                }
-                color: Qt.rgba(1, 1, 1, 0.86)
-                border.width: 1
-                border.color: Qt.rgba(1, 1, 1, 0.72)
-
-                Row {
-                    anchors {
-                        left: parent.left
-                        leftMargin: 16
-                        verticalCenter: parent.verticalCenter
-                    }
-                    spacing: 10
-
-                    AppIcon {
-                        anchors.verticalCenter: parent.verticalCenter
-                        color: Theme.accentStrong
-                        iconSize: 26
-                        name: "gamepad-2"
-                    }
-
-                    Column {
-                        anchors.verticalCenter: parent.verticalCenter
-                        spacing: 0
-
-                        Row {
-                            spacing: 4
-
-                            Text {
-                                text: panel.gameCount
-                                color: Theme.accentStrong
-                                font.family: Theme.displayFamily
-                                font.pixelSize: 28
-                                font.bold: true
-                            }
-
-                            Text {
-                                anchors.bottom: parent.bottom
-                                text: qsTr("款游戏")
-                                color: Theme.text
-                                font.family: Theme.fontFamily
-                                font.pixelSize: Theme.fontCaption
-                            }
-                        }
-
-                        Text {
-                            text: qsTr("已收藏 %1 款").arg(panel.favoriteCount)
-                            color: Theme.text
-                            font.family: Theme.fontFamily
-                            font.pixelSize: Theme.fontCaption
                         }
                     }
                 }
@@ -769,7 +713,10 @@ Item {
                         implicitHeight: 42
                         padding: 0
                         text: qsTr("更多")
-                        onClicked: panel.moreRequested()
+                        onClicked: {
+                            const pos = mapToItem(null, 0, height + 6)
+                            panel.moreRequested(pos.x, pos.y)
+                        }
 
                         contentItem: Text {
                             text: moreButton.text

@@ -18,6 +18,8 @@ struct SaveCandidate {
   bool modifiedDuringSession = false;
   std::vector<std::string> evidence;
   std::vector<std::string> sampleFiles;
+  int saveLikeCount = 0;  // Full directory, independent of the UI sample cap.
+  bool changedSave = false;  // Specific save format, not a generic config file.
 };
 
 // True for the save/data file extensions in design 7.3.2: .sav, .save, .dat,
@@ -26,8 +28,10 @@ struct SaveCandidate {
 // leading dot.
 bool isSaveLikeExtension(const std::string& extension);
 
+bool isDedicatedSaveExtension(const std::string& extension);
+
 // Scores a save-location candidate. Save-like directory names, save extensions
-// among the sample files, a path containing the game name, user-data roots and
+// in the directory, a path containing the game name, user-data roots and
 // files touched during the session raise the score; cache/log/temp paths,
 // bundled-save names and install-root-sized folders lower it. Separators are
 // compared as '/'; the candidate itself is not mutated.

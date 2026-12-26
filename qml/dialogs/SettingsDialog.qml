@@ -159,63 +159,21 @@ SoftDialog {
             Layout.fillWidth: true
             spacing: 10
 
-            SoftButton {
-                text: qsTr("樱花粉")
-                highlighted: !App.blueAccent
-                Layout.preferredWidth: 116
-                Layout.preferredHeight: 32
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontCaption
-                font.bold: true
-                onClicked: App.setBlueAccent(false)
-
-                contentItem: Text {
-                    text: parent.text
-                    color: parent.highlighted ? "#FFFFFF" : Theme.text
-                    font: parent.font
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                }
-                background: Rectangle {
-                    radius: 10
-                    color: parent.highlighted
-                        ? Theme.accentStrong : Theme.surfaceStrong
-                    border.width: 1
-                    border.color: parent.highlighted
-                        ? Theme.accentStrong : Theme.divider
-                }
-            }
-
-            SoftButton {
-                text: qsTr("浅蓝")
-                highlighted: App.blueAccent
-                Layout.preferredWidth: 116
-                Layout.preferredHeight: 32
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontCaption
-                font.bold: true
-                onClicked: App.setBlueAccent(true)
-
-                contentItem: Text {
-                    text: parent.text
-                    color: parent.highlighted ? "#FFFFFF" : Theme.text
-                    font: parent.font
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                }
-                background: Rectangle {
-                    radius: 10
-                    color: parent.highlighted
-                        ? Theme.accentStrong : Theme.surfaceStrong
-                    border.width: 1
-                    border.color: parent.highlighted
-                        ? Theme.accentStrong : Theme.divider
+            Repeater {
+                model: [qsTr("樱色晚霞"), qsTr("雨幕蓝调")]
+                delegate: SoftButton {
+                    required property int index
+                    required property string modelData
+                    text: modelData
+                    highlighted: App.blueAccent === (index === 1)
+                    Layout.preferredWidth: 108
+                    onClicked: App.setBlueAccent(index === 1)
                 }
             }
 
             Text {
                 Layout.fillWidth: true
-                text: qsTr("立即生效，并随设置持久化。")
+                text: qsTr("切换后自动保存")
                 color: Theme.textSecondary
                 font.pixelSize: Theme.fontCaption
             }

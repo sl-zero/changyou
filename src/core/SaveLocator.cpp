@@ -96,14 +96,22 @@ bool hasNoiseSegment(const std::string& lowerPath) {
 
 }  // namespace
 
+bool isDedicatedSaveExtension(const std::string& extension) {
+  std::string ext = asciiLower(extension);
+  if (!ext.empty() && ext.front() == '.') ext.erase(0, 1);
+  return ext == "sav" || ext == "save" || ext == "srm" ||
+         ext == "ksd" || ext == "rpgsave" || ext == "rmmzsave";
+}
+
 bool isSaveLikeExtension(const std::string& extension) {
   std::string ext = asciiLower(extension);
   if (!ext.empty() && ext.front() == '.') ext.erase(0, 1);
   if (ext.empty()) return false;
 
-  static constexpr std::array<std::string_view, 13> kExtensions = {
-      "sav",  "save", "dat", "rpgsave", "rvdata2", "db",     "sqlite",
-      "json", "xml",  "bin", "srm",     "state",   "ksd"};
+  if (isDedicatedSaveExtension(ext)) return true;
+  static constexpr std::array<std::string_view, 10> kExtensions = {
+      "dat", "rvdata2", "db", "sqlite", "json", "xml", "bin", "state",
+      "rvdata", "rxdata"};
   for (const std::string_view candidate : kExtensions) {
     if (std::string_view(ext) == candidate) return true;
   }
@@ -125,7 +133,8 @@ int scoreSaveCandidate(const SaveCandidate& candidate,
     }
   }
 
-  if (hasSaveLikeSample(candidate.sampleFiles)) score += 3;
+  if (candidate.saveLikeCount > 0 || hasSaveLikeSample(candidate.sampleFiles)) score += 3;
+  if (candidate.changedSave) score += 4;
 
   // Very short names would match almost any path by accident.
   if (gameName.size() >= 2 && contains(path, asciiLower(gameName))) {

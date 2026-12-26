@@ -27,10 +27,32 @@ jobs:
           ./scripts/fetch-googletest.ps1
       - name: Build
         run: |
-          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/msvc2022_64"
+          cmake -DCHANGYOU_UI_SMOKE=ON -S . -B build -G "Visual Studio 17 2022" -A x64 "-DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/msvc2022_64"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:CL = "/MP4"
           cmake --build build --config ${{ matrix.config }} --parallel
       - name: Run CTest
         run: |
           $env:PATH = "C:/Qt/6.8.3/msvc2022_64/bin;$env:PATH"
           ctest --test-dir build -C ${{ matrix.config }} --output-on-failure --no-tests=error
+      - name: Capture both themes in an empty library
+        if: matrix.config == 'Release'
+        timeout-minutes: 3
+        run: |
+          $env:PATH = "C:/Qt/6.8.3/msvc2022_64/bin;$env:PATH"
+          $env:CHANGYOU_DATA_DIR = "$env:RUNNER_TEMP/smoke"
+          $env:CHANGYOU_CAPTURE_DIR = (New-Item -ItemType Directory previews).FullName
+          $env:CHANGYOU_CAPTURE_FONT = "$env:RUNNER_TEMP/NotoSansSC.ttf"
+          if (!(Test-Path "$env:windir/Fonts/msyh.ttc")) {
+            Invoke-WebRequest 'https://raw.githubusercontent.com/google/fonts/main/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf' -OutFile $env:CHANGYOU_CAPTURE_FONT
+          }
+          $env:QSG_RHI_BACKEND = "d3d11"
+          $env:QSG_RHI_PREFER_SOFTWARE_RENDERER = "1"
+          $p = Start-Process build/Release/changyou.exe -NoNewWindow -Wait -PassThru
+          if ($p.ExitCode) { throw "Theme smoke test failed ($($p.ExitCode))" }
+      - uses: actions/upload-artifact@v4
+        if: matrix.config == 'Release'
+        with:
+          name: changyou-themes
+          path: previews/*.png
+          if-no-files-found: error

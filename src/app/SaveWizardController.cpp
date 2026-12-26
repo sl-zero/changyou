@@ -303,7 +303,8 @@ void SaveWizardController::finishAndAnalyze() {
           dirName.contains(QStringLiteral("セーブ")) ||
           dirName.contains(QStringLiteral("profile")) ||
           dirName.contains(QStringLiteral("userdata"));
-      if (!candidate.createdDuringSession && !gameNamed && !saveNamed) {
+      if (!candidate.createdDuringSession && !gameNamed && !saveNamed &&
+          !candidate.changedSave) {
         continue;
       }
       sessionCandidates.push_back(std::move(candidate));

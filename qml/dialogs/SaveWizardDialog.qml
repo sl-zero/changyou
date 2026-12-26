@@ -518,14 +518,22 @@ SoftDialog {
 
                                             height: 18
                                             radius: 9
-                                            color: "#F0F4FF"
-                                            width: evidenceText.implicitWidth + 12
+                                            color: Theme.accentSoft
+                                            width: Math.min(212, chipMetrics.advanceWidth + 12)
+                                            TextMetrics {
+                                                id: chipMetrics
+                                                font: evidenceText.font
+                                                text: evidenceChip.modelData
+                                            }
 
                                             Text {
                                                 id: evidenceText
                                                 anchors.centerIn: parent
                                                 text: evidenceChip.modelData
-                                                color: "#5A6B9A"
+                                                textFormat: Text.PlainText
+                                                width: parent.width - 12
+                                                elide: Text.ElideMiddle
+                                                color: Theme.accentStrong
                                                 font.pixelSize: Theme.fontSmall
                                             }
                                         }

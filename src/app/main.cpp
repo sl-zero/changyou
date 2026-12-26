@@ -20,6 +20,10 @@
 #include "app/BackupController.h"
 #include "app/SaveWizardController.h"
 
+#ifdef CHANGYOU_UI_SMOKE
+#include "ThemeSmoke.h"
+#endif
+
 namespace {
 
 // Frameless Qt windows lose the non-client frame that DWM uses for its drop
@@ -91,6 +95,14 @@ int main(int argc, char** argv) {
                << QString::fromStdString(initialized.error);
   }
 
+#ifdef CHANGYOU_UI_SMOKE
+  const bool smoke = qEnvironmentVariableIsSet("CHANGYOU_CAPTURE_DIR");
+  if (smoke) {
+    if (!initialized.ok || qEnvironmentVariableIsEmpty("CHANGYOU_DATA_DIR")) return 2;
+    smokeSetup(engine);
+    controller.setBlueAccent(false);
+  }
+#endif
   engine.loadFromModule("ChangYou", "Main");
   if (engine.rootObjects().isEmpty()) return -1;
 
@@ -104,5 +116,12 @@ int main(int argc, char** argv) {
                        [window]() { applyFramelessWindowChrome(window); });
     }
   }
+#ifdef CHANGYOU_UI_SMOKE
+  if (smoke) {
+    auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
+    if (!window) return 3;
+    captureThemes(window, controller);
+  }
+#endif
   return app.exec();
 }

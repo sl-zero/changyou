@@ -35,11 +35,11 @@ Button {
                     : control.hovered ? Theme.accentStrongHover
                     : Theme.accentStrong)
                 : (control.hovered ? Theme.neutralHover : Theme.surfaceStrong))
-        border.width: control.highlighted ? 0 : 1
-        border.color: control.highlighted ? "transparent" : Theme.divider
+        border.width: control.visualFocus ? 2 : (control.highlighted ? 0 : 1)
+        border.color: control.visualFocus ? Theme.text : Theme.divider
 
         Behavior on color {
-            ColorAnimation { duration: Theme.animMs }
+            ColorAnimation { duration: Theme.hoverMs }
         }
     }
 }

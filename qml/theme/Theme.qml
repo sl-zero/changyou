@@ -13,17 +13,17 @@ QtObject {
     // tokens below; all controls already consume these names.
     property bool blueAccent: false
 
-    // 8.2 palette
-    readonly property color bgTop: blueAccent ? "#F7FBFF" : "#FFF7FB"
-    readonly property color bgMid: blueAccent ? "#EDF6FF" : "#EEF5FF"
-    readonly property color bgBottom: blueAccent ? "#E4F2FF" : "#E8F7FF"
-    readonly property color accent: blueAccent ? "#6FAEFF" : "#FF8FB1"
-    readonly property color text: "#3A3F58"
-    readonly property color textSecondary: "#7A809B"
-    readonly property color textMuted: "#9AA0B4"
-    readonly property color cardBg: Qt.rgba(1, 1, 1, 0.72)
-    readonly property color divider: "#E6E9F5"
-    readonly property color dividerSoft: Qt.rgba(230 / 255, 233 / 255, 245 / 255, 0.72)
+    // Warm window light and cool rain share the same semantic roles.
+    readonly property color bgTop: blueAccent ? "#F3FAFF" : "#FFFAF5"
+    readonly property color bgMid: blueAccent ? "#E4F0FC" : "#FFF1EF"
+    readonly property color bgBottom: blueAccent ? "#D9E5F6" : "#F8E5EC"
+    readonly property color accent: blueAccent ? "#6098D4" : "#E58198"
+    readonly property color text: blueAccent ? "#172F50" : "#412437"
+    readonly property color textSecondary: blueAccent ? "#405B78" : "#69495C"
+    readonly property color textMuted: blueAccent ? "#526986" : "#805F6E"
+    readonly property color cardBg: Qt.rgba(1, 1, 1, 0.84)
+    readonly property color divider: blueAccent ? "#CDDEEE" : "#F0D7DD"
+    readonly property color dividerSoft: Qt.alpha(divider, 0.74)
     readonly property color success: "#5CC8A1"
     // Darker fill for white-on-danger badges. White on the old pastel danger
     // (#F07A7A) was only about 2.5:1; #C0392B reaches 5.9:1.
@@ -34,14 +34,12 @@ QtObject {
     readonly property color white: "#FFFFFF"
 
     // Surfaces / overlays derived from the palette.
-    readonly property color titleBarBg: Qt.rgba(1, 1, 1, 0.34)
-    readonly property color sidebarBg: Qt.rgba(1, 1, 1, 0.32)
+    readonly property color titleBarBg: Qt.rgba(1, 1, 1, 0.62)
+    readonly property color sidebarBg: Qt.rgba(1, 1, 1, 0.54)
     readonly property color surface: Qt.rgba(1, 1, 1, 0.55)
     readonly property color surfaceStrong: Qt.rgba(1, 1, 1, 0.78)
-    readonly property color dialogBg: "#F8FBFF"
-    readonly property color accentSoft: blueAccent
-        ? Qt.rgba(111 / 255, 174 / 255, 1, 0.18)
-        : Qt.rgba(1, 143 / 255, 177 / 255, 0.16)
+    readonly property color dialogBg: blueAccent ? "#F5FAFF" : "#FFF9F7"
+    readonly property color accentSoft: blueAccent ? "#D6E8FC" : "#FCE0E6"
     readonly property color neutralHover: Qt.rgba(1, 1, 1, 0.46)
     readonly property color windowBorder: Qt.rgba(58 / 255, 63 / 255, 88 / 255, 0.10)
     readonly property color toastBg: Qt.rgba(27 / 255, 34 / 255, 48 / 255, 0.90)
@@ -50,9 +48,9 @@ QtObject {
     // Filled-button states and the translucent controls drawn over hero art.
     // White text needs at least 4.5:1; the pastel accent is only ~2.1:1, so
     // filled primary buttons use the darker accent family below.
-    readonly property color accentStrong: blueAccent ? "#3D7CC9" : "#C24670"
-    readonly property color accentStrongHover: blueAccent ? "#2F6DB7" : "#B23A60"
-    readonly property color accentStrongPressed: blueAccent ? "#255B9C" : "#9E3354"
+    readonly property color accentStrong: blueAccent ? "#285C97" : "#AB365D"
+    readonly property color accentStrongHover: blueAccent ? "#1E4C83" : "#912B4E"
+    readonly property color accentStrongPressed: blueAccent ? "#173D70" : "#792242"
     readonly property color accentDisabledFill: Qt.rgba(1, 1, 1, 0.18)
     readonly property color onAccentDisabledText: Qt.rgba(1, 1, 1, 0.62)
     readonly property color onDarkSecondary: Qt.rgba(1, 1, 1, 0.92)
@@ -87,17 +85,17 @@ QtObject {
     readonly property int heroRatioPercent: 52
     readonly property int libraryHeaderHeight: 34
     readonly property int libraryMinHeight: 310
-    readonly property int navItemHeight: 40
+    readonly property int navItemHeight: 44
     readonly property int cardGap: 16
     readonly property int cardMinWidth: 150
     readonly property int cardMaxWidth: 200
     readonly property int windowRadius: 14
 
     // 8.4 shape and motion.
-    readonly property int radiusCard: 16
-    readonly property int radiusButton: 12
+    readonly property int radiusCard: 14
+    readonly property int radiusButton: 10
     readonly property int radiusDialog: 20
-    readonly property int radiusNav: 12
+    readonly property int radiusNav: 10
     readonly property int radiusHero: 20
     readonly property int radiusSmall: 8
     // With Windows animations disabled, colour/hover transitions become

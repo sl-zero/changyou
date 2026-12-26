@@ -28,7 +28,7 @@ Item {
         radius: Theme.radiusCard + 2
         color: "transparent"
         border.width: 2
-        border.color: Theme.accent
+        border.color: card.selected ? Theme.accentStrong : Theme.accent
         opacity: card.selected ? 0.9 : (hover.hovered ? 0.35 : 0.0)
 
         Behavior on opacity {

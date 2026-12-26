@@ -33,6 +33,7 @@ add_library(changyou_core STATIC
   src/core/ExeScanner.cpp
   src/core/SaveLocator.cpp
   src/core/SaveSnapshot.cpp
+  src/core/SaveWatch.cpp
   src/core/ProcessLauncher.cpp)
 # third_party provides the vendored nlohmann/json single header.
 target_include_directories(changyou_core PUBLIC src third_party)
@@ -64,6 +65,13 @@ qt_add_executable(changyou WIN32
   src/app/SaveWizardController.cpp
   src/app/BackupController.h
   src/app/BackupController.cpp)
+option(CHANGYOU_UI_SMOKE "Enable isolated theme captures in Windows CI" OFF)
+if(CHANGYOU_UI_SMOKE)
+  target_compile_definitions(changyou PRIVATE CHANGYOU_UI_SMOKE)
+  target_sources(changyou PRIVATE tests/app/ThemeSmoke.h)
+  target_include_directories(changyou PRIVATE tests/app)
+endif()
+
 qt_add_qml_module(changyou
   URI ChangYou
   VERSION 1.0

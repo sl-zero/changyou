@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
+#include "core/SaveWatch.h"
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -32,12 +34,13 @@ class SaveSnapshot {
 
   // Rescans options.roots and returns ranked save-location candidates whose
   // files were created or modified since startFileTime, or whose name/path
-  // looks like a save location. Does not mutate the captured baseline.
+  // looks like a save location. Stops live observation and retains the baseline.
   Result<std::vector<SaveCandidate>> findCandidates(
       const SnapshotOptions& options, uint64_t startFileTime,
       const std::string& gameName) const;
 
  private:
+  std::unique_ptr<SaveWatch> watch_;
   std::unordered_set<std::string> knownDirs_;  // normalized UTF-8
 };
 
