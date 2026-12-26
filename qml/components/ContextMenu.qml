@@ -194,7 +194,7 @@ SoftMenu {
     SoftMenuItem {
         id: backupAnchorItem
         text: qsTr("备份存档")
-        enabled: root.gameId.length > 0
+        enabled: root.gameId.length > 0 && !Backup.busy && !root.details.running
         onClicked: Backup.createBackup(root.gameId)
     }
 
@@ -204,7 +204,7 @@ SoftMenu {
     SoftMenu {
         id: restoreMenu
         title: qsTr("还原存档")
-        enabled: root.gameId.length > 0
+        enabled: root.gameId.length > 0 && !Backup.busy
         minimumWidth: 360
 
         onOpenedChanged: {

@@ -17,12 +17,14 @@ class BackupService {
  public:
   explicit BackupService(std::filesystem::path dataDir);
 
+  // Automatic mode returns an empty record for unchanged or empty saves.
   // Packs every file under game.savePaths into a timestamped zip and returns
   // its record. nowIso is an ISO 8601 timestamp; ':' is never used in the
   // resulting file name. Fails when no save paths are configured or any source
   // path is missing/not a directory.
   Result<BackupRecord> createBackup(const Game& game,
-                                    const std::string& nowIso);
+                                    const std::string& nowIso,
+                                    bool skipUnchanged = false);
 
   // Reads every *.zip under <dataDir>/backups/<gameId>/, newest first. Corrupt
   // archives (or archives without a valid manifest) are skipped.
@@ -37,7 +39,8 @@ class BackupService {
   // Every zip entry is validated with isSafeZipEntry() before extraction. On
   // failure the temporary extraction directory is removed.
   VoidResult restoreBackup(const BackupRecord& record,
-                           const std::vector<SavePath>& targets);
+                           const std::vector<SavePath>& targets,
+                           bool* writeStarted = nullptr);
 
   // Deletes <dataDir>/backups/<gameId>/<backupId>.zip and a leftover
   // <backupId>.zip.tmp sidecar. Only those two direct children of the game's

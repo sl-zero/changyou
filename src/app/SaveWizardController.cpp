@@ -15,7 +15,6 @@
 #include "app/AppController.h"
 #include "core/Logger.h"
 #include "core/PathUtils.h"
-#include "core/ProcessLauncher.h"
 #include "core/TimeUtils.h"
 
 namespace cy {
@@ -37,7 +36,13 @@ void appendRoot(std::vector<std::string>* roots, QSet<QString>* seen,
 }  // namespace
 
 SaveWizardController::SaveWizardController(AppController* app, QObject* parent)
-    : QObject(parent), app_(app) {}
+    : QObject(parent), app_(app) {
+  if (app_) connect(app_, &AppController::gameRunningChanged, this,
+                    [this](const QString& id, bool running) {
+    if (!running && id == gameId_ && state_ == QStringLiteral("waiting"))
+      finishAndAnalyze();
+  });
+}
 
 SaveWizardController::~SaveWizardController() {
   // Background watchers hold a QPointer and will only release their job handle
@@ -205,92 +210,14 @@ void SaveWizardController::beginFirstRun() {
     fail(QStringLiteral("该游戏正在运行，请先结束再启动。"));
     return;
   }
-  // AppController only tracks launches it started itself, so the wizard keeps
-  // its own session guard for a game it launched (including after cancel).
-  if (wizardGameRunning_.load() ||
-      (launchedPid_ != 0 && isProcessRunning(launchedPid_))) {
-    fail(QStringLiteral("向导启动的游戏仍在运行，请先结束游戏再试。"));
+  // One owner for process tracking, statistics and exit backups, even
+  // if the user dismisses the wizard while playing.
+  app_->launchGame(gameId_);
+  if (!app_->gameDetails(gameId_).value(QStringLiteral("running")).toBool()) {
+    fail(QStringLiteral("游戏未能启动，请检查路径或等待存档操作完成。"));
     return;
   }
-  launchedPid_ = 0;
-
-  LaunchRequest request;
-  request.executable = details.value(QStringLiteral("executable"))
-                           .toString()
-                           .toUtf8()
-                           .toStdString();
-  request.arguments = details.value(QStringLiteral("arguments"))
-                          .toString()
-                          .toUtf8()
-                          .toStdString();
-  request.workingDirectory = details.value(QStringLiteral("workingDirectory"))
-                                 .toString()
-                                 .toUtf8()
-                                 .toStdString();
-  if (request.executable.empty()) {
-    fail(QStringLiteral("可执行文件路径为空，无法启动游戏。"));
-    return;
-  }
-
-  Result<LaunchHandle> launched = launchProcess(request);
-  if (!launched.ok) {
-    fail(QStringLiteral("启动游戏失败：%1").arg(u8(launched.error)));
-    return;
-  }
-
-  auto handle = std::make_shared<LaunchHandle>(std::move(launched.value));
-  launchedPid_ = handle->pid;
-  wizardGameRunning_.store(true);
-  // AppController only tracks its own launchGame() calls. Mark the wizard
-  // launch there too so cards, gameDetails and the launch/backup guards see
-  // the game as running until the watcher below observes the tree exit.
-  app_->setExternalGameRunning(gameId_, true);
-  const QString runningGameId = gameId_;
-  const int generation = generation_;
   setState(QStringLiteral("waiting"));
-
-  QPointer<SaveWizardController> self(this);
-  std::thread([self, handle, generation, runningGameId]() {
-    const VoidResult waited =
-        waitForProcessTree(handle->job, [] { return false; }, 250);
-    if (!waited.ok) {
-      qWarning() << "SaveWizard waitForProcessTree failed:" << u8(waited.error);
-    }
-
-    // The controller may have been destroyed while the game was running. Only
-    // release the job handle in that case; it never kills the process.
-    if (self.isNull()) {
-      handle->close();
-      return;
-    }
-    QMetaObject::invokeMethod(
-        self.data(),
-        [self, handle, generation, runningGameId]() {
-          SaveWizardController* controller = self.data();
-          if (controller == nullptr) {
-            handle->close();
-            return;
-          }
-          // Release the shared and wizard-owned running guards even when the
-          // session was cancelled; the process tree has exited at this point.
-          if (controller->app_ != nullptr) {
-            controller->app_->setExternalGameRunning(runningGameId, false);
-          }
-          controller->wizardGameRunning_.store(false);
-          if (controller->launchedPid_ == handle->pid) {
-            controller->launchedPid_ = 0;
-          }
-          if (generation != controller->generation_ ||
-              controller->cancelled_.load()) {
-            handle->close();
-            return;
-          }
-          // The game's process tree is gone: analyse what it wrote.
-          controller->finishAndAnalyze();
-          handle->close();
-        },
-        Qt::QueuedConnection);
-  }).detach();
 }
 
 void SaveWizardController::finishAndAnalyze() {

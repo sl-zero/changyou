@@ -10,7 +10,7 @@ SoftDialog {
     id: dialog
 
     width: Math.min(640, Overlay.overlay ? Overlay.overlay.width - 64 : 640)
-    height: Math.min(560, Overlay.overlay ? Overlay.overlay.height - 48 : 560)
+    height: Math.min(608, Overlay.overlay ? Overlay.overlay.height - 48 : 608)
     title: qsTr("设置")
 
     // Pick up a Windows setting change made while the app was running.
@@ -113,6 +113,12 @@ SoftDialog {
                 font.pixelSize: Theme.fontCaption
                 wrapMode: Text.Wrap
             }
+        }
+
+        SoftCheckBox {
+            text: qsTr("游戏退出后自动备份有变化的存档（需先配置存档路径）")
+            checked: App.autoBackup
+            onToggled: App.setAutoBackup(checked)
         }
 
         Text {

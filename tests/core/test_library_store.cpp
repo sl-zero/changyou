@@ -55,3 +55,18 @@ TEST(LibraryStore, CorruptFileFallsBackToBak) {
   ASSERT_TRUE(r.ok) << r.error;
   ASSERT_EQ(r.value.size(), 1u);
 }
+
+TEST(LibraryStore, RecoveryCopySurvivesSaveAfterCorruptionAndMissingPrimary) {
+  TempDir tmp;
+  cy::LibraryStore store(tmp.path());
+  ASSERT_TRUE(store.save({sampleGame()}).ok);
+  ASSERT_TRUE(store.save({sampleGame()}).ok);
+  writeFile(store.libraryPath(), "{");
+  ASSERT_TRUE(store.load().ok);
+  ASSERT_TRUE(store.save({}).ok);
+  std::filesystem::remove(store.libraryPath());
+  auto recovered = store.load();
+  ASSERT_TRUE(recovered.ok) << recovered.error;
+  ASSERT_EQ(recovered.value.size(), 1u);
+  EXPECT_EQ(recovered.value.front().name, sampleGame().name);
+}

@@ -23,7 +23,6 @@ SoftDialog {
     // Set while a backup/restore is queued or in flight; all actions re-check
     // it so a double click cannot start a second operation.
     property bool busy: false
-    property bool cancelling: false
     property string busyText: ""
     property string errorText: ""
     property string successText: ""
@@ -75,12 +74,15 @@ SoftDialog {
     }
 
     function openFor(id, restoreBackupId) {
+        if (Backup.busy) {
+            Backup.refresh(id)
+            return
+        }
         gameId = id
         details = id.length > 0 ? App.gameDetails(id) : ({})
         gameName = details.name ? String(details.name) : ""
         running = details.running === true
         busy = Backup.busy
-        cancelling = false
         busyText = Backup.busy ? qsTr("正在完成上一个操作…") : ""
         errorText = ""
         successText = ""
@@ -99,7 +101,6 @@ SoftDialog {
     function createBackupNow() {
         if (!canBackup) return
         busy = true
-        cancelling = false
         busyText = qsTr("正在创建备份…")
         errorText = ""
         successText = ""
@@ -120,7 +121,6 @@ SoftDialog {
         restoreConfirm.close()
         if (!id) return
         busy = true
-        cancelling = false
         busyText = qsTr("正在还原存档…")
         errorText = ""
         successText = ""
@@ -142,13 +142,7 @@ SoftDialog {
         Backup.deleteBackup(dialog.gameId, id)
     }
 
-    onClosed: {
-        // Stop waiting for an in-flight result; the worker may still finish
-        // on disk, but its result must not be applied to this dialog.
-        if (Backup.busy) Backup.cancel()
-        busy = Backup.busy
-        restoreConfirm.close()
-    }
+    onClosed: restoreConfirm.close()
 
     Connections {
         target: App
@@ -166,42 +160,35 @@ SoftDialog {
 
         function onBusyChanged() {
             dialog.busy = Backup.busy
-            if (!dialog.busy && dialog.cancelling) {
-                dialog.cancelling = false
-                dialog.errorText = qsTr("已取消等待，后台操作可能仍会完成。")
-            }
-        }
-
-        function onCancelled() {
-            dialog.cancelling = true
-            dialog.errorText = qsTr("正在取消，等待后台操作结束…")
-            dialog.successText = ""
+            if (dialog.busy && !dialog.busyText)
+                dialog.busyText = qsTr("正在保护存档…")
+            if (!dialog.busy) dialog.busyText = ""
         }
 
         function onBackupCreated(backupId) {
             if (!dialog.opened) return
-            dialog.busy = false
+            dialog.busy = Backup.busy
             dialog.errorText = ""
             dialog.successText = qsTr("备份已创建。")
         }
 
         function onBackupDeleted(backupId) {
             if (!dialog.opened) return
-            dialog.busy = false
+            dialog.busy = Backup.busy
             dialog.errorText = ""
             dialog.successText = qsTr("备份已删除（游戏存档未受影响）。")
         }
 
         function onRestoreFinished(backupId) {
             if (!dialog.opened) return
-            dialog.busy = false
+            dialog.busy = Backup.busy
             dialog.errorText = ""
             dialog.successText = qsTr("存档已还原，可点击“打开存档文件夹”查看。")
         }
 
         function onFailed(message) {
             if (!dialog.opened) return
-            dialog.busy = false
+            dialog.busy = Backup.busy
             dialog.successText = ""
             dialog.errorText = message
         }
@@ -654,13 +641,6 @@ SoftDialog {
         }
 
         SoftButton {
-            text: qsTr("取消操作")
-            visible: dialog.busy
-            enabled: dialog.busy && !dialog.cancelling
-            onClicked: Backup.cancel()
-        }
-
-        SoftButton {
             text: qsTr("立即备份")
             highlighted: true
             enabled: dialog.canBackup
@@ -668,7 +648,7 @@ SoftDialog {
         }
 
         SoftButton {
-            text: qsTr("关闭")
+            text: dialog.busy ? qsTr("后台继续") : qsTr("关闭")
             onClicked: dialog.close()
         }
     }

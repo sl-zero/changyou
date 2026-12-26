@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <QQueue>
 #include <QString>
 #include <QVariantList>
 
@@ -13,8 +14,7 @@ class AppController;
 // QML-facing wrapper around BackupService. Archive creation, the pre-restore
 // safety backup, and the restore copy run on a worker thread; retention and
 // the published backup list are applied on the GUI thread only after the
-// worker finishes. A cancel bumps a generation so the UI ignores the result
-// (the filesystem work itself is not interruptible).
+// worker finishes. Closing the dialog leaves the worker active.
 //
 // All file deletion is limited to old *.zip archives under
 // <dataDir>/backups/<gameId>/; save folders on disk are only ever read by
@@ -23,7 +23,7 @@ class BackupController : public QObject {
   Q_OBJECT
   Q_PROPERTY(QVariantList backups READ backups NOTIFY backupsChanged)
   // True from the start of a create/restore until the worker finishes,
-  // including after cancel (the worker still needs to wind down).
+  // including automatic backups waiting for the active operation.
   Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
 
  public:
@@ -54,11 +54,7 @@ class BackupController : public QObject {
   // Opens <dataDir>/backups/<gameId>/ in Explorer via QDesktopServices.
   Q_INVOKABLE void openBackupFolder(const QString& gameId);
 
-  // Requests cancellation: the eventual worker result is ignored. busy stays
-  // true until that result arrives so a second operation cannot race it.
-  Q_INVOKABLE void cancel();
-
-  bool busy() const { return busy_; }
+  bool busy() const { return busy_ || !pending_.isEmpty(); }
 
  signals:
   void backupsChanged();
@@ -67,15 +63,15 @@ class BackupController : public QObject {
   void backupDeleted(const QString& backupId);
   void restoreFinished(const QString& backupId);
   void failed(const QString& message);
-  void cancelled();
+  void automaticBackupCreated(const QString& name);
 
  private:
   bool isRunning(const QString& gameId) const;
   void fail(const QString& message);
-  // Clears busy after a cancelled worker result (generation mismatch).
-  void finishCancelled();
-  // Sets busy for a new operation and returns the new generation.
-  quint64 beginOperation();
+  void startBackup(const QString& id, bool automatic);
+  void beginOperation(const QString& id);
+  void finishOperation(const QString& id);
+  void drainQueue();
   // Lists backups once, optionally trims older zips using the same listing,
   // and publishes the result. Used by refresh and after create/restore so a
   // mutation never lists the directory twice.
@@ -91,7 +87,7 @@ class BackupController : public QObject {
   QString gameId_;
   QVariantList backups_;
   bool busy_ = false;
-  quint64 generation_ = 0;
+  QQueue<QString> pending_;
 };
 
 }  // namespace cy

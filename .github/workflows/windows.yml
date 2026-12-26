@@ -1,0 +1,36 @@
+name: Windows build and tests
+on:
+  push:
+    branches: [main, feat/save-reliability-and-themes]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [Debug, Release]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Qt and GoogleTest
+        run: |
+          ./scripts/install-qt.ps1
+          ./scripts/fetch-googletest.ps1
+      - name: Build
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/msvc2022_64"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build --config ${{ matrix.config }} --parallel
+      - name: Run CTest
+        run: |
+          $env:PATH = "C:/Qt/6.8.3/msvc2022_64/bin;$env:PATH"
+          ctest --test-dir build -C ${{ matrix.config }} --output-on-failure --no-tests=error

@@ -58,6 +58,7 @@ class AppController : public QObject {
   Q_PROPERTY(int backupRetention READ backupRetention
                  NOTIFY backupRetentionChanged)
   // false = sakura pink, true = light blue. Persisted in settings.json.
+  Q_PROPERTY(bool autoBackup READ autoBackup NOTIFY autoBackupChanged)
   Q_PROPERTY(bool blueAccent READ blueAccent NOTIFY blueAccentChanged)
 
  public:
@@ -158,11 +159,10 @@ class AppController : public QObject {
   // records the play session once every process has exited.
   Q_INVOKABLE void launchGame(const QString& id);
 
-  // Marks a game launched outside AppController (currently the save wizard) as
-  // running so the card badge, gameDetails and the launch/backup guards agree.
-  // The caller must clear it when its process watcher sees the tree exit, even
-  // if the wizard was cancelled first.
-  void setExternalGameRunning(const QString& id, bool running);
+  void lockSaves(const QString& id) { saveLocks_.insert(id); }
+  void unlockSaves(const QString& id) { saveLocks_.remove(id); }
+  bool autoBackup() const { return settingsValues_.autoBackup; }
+  Q_INVOKABLE void setAutoBackup(bool enabled);
 
   // Replaces the stored save locations. The first path becomes primary and
   // labels default to 主存档 / 存档 N. Only library metadata is written; save
@@ -197,6 +197,8 @@ class AppController : public QObject {
   void runningGameCountChanged();
   void reducedMotionChanged();
   void backupRetentionChanged();
+  void autoBackupChanged();
+  void sessionEnded(const QString& id);
   void blueAccentChanged();
   // Emitted after any edit that changes persisted game data. The properties
   // dialog uses it to confirm a successful save.
@@ -219,6 +221,7 @@ class AppController : public QObject {
   // Ids with a live launch watcher. Guards against a double click starting a
   // second process for the same game before the first exits.
   QSet<QString> activeLaunches_;
+  QSet<QString> saveLocks_;
   bool reducedMotion_ = false;
   // Bumped by cancelScan/new scans; a worker only applies its result when the
   // generation still matches.

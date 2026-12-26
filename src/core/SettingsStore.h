@@ -18,6 +18,7 @@ struct AppSettings {
   int windowHeight = 0;
   std::string sortMode = "added";  // "name"|"recent"|"playtime"|"added"
   int backupRetention = 10;        // 0 = unlimited; 5/10/20 otherwise
+  bool autoBackup = false;
   bool blueAccent = false;         // false = sakura pink, true = light blue
 };
 

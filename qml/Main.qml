@@ -135,7 +135,15 @@ Window {
         root.requestActivate()
     }
 
+    function saveWorkPending() {
+        if (!Backup.busy) return false
+        if (!root.visible) root.restoreFromTray()
+        toast.show(qsTr("正在处理存档，请等操作完成后再退出。"))
+        return true
+    }
+
     function requestQuit() {
+        if (saveWorkPending()) return
         root.persistNormalGeometry()
         if (App.runningGameCount > 0) {
             // The tray can invoke this while the window is hidden; bring the
@@ -153,6 +161,7 @@ Window {
     // With a game running, keep the process (and its session timer) alive in
     // the tray so the playtime is not silently lost.
     onClosing: (close) => {
+        if (saveWorkPending()) { close.accepted = false; return }
         // Save the normal rectangle before a potential hide-to-tray so the
         // next start restores the user's actual window, not a maximized size.
         root.captureNormalGeometry()
@@ -844,6 +853,10 @@ Window {
     Connections {
         target: Backup
 
+        function onAutomaticBackupCreated(name) {
+            toast.show(qsTr("已自动备份《%1》").arg(name))
+        }
+
         function onBackupCreated(backupId) {
             toast.show(qsTr("存档备份完成"))
         }
@@ -954,6 +967,7 @@ Window {
                 highlighted: true
                 onClicked: {
                     quitConfirmDialog.close()
+                    if (root.saveWorkPending()) return
                     root.quitting = true
                     if (tray) tray.visible = false
                     Qt.quit()

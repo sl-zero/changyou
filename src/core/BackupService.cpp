@@ -69,21 +69,24 @@ uint64_t fileSizeOf(const WIN32_FILE_ATTRIBUTE_DATA& data) {
 }
 
 // Recursively collects regular files below dir. Reparse points (symlinks,
-// junctions) are never followed, and unreadable entries are skipped.
-void collectFiles(const std::filesystem::path& dir,
+// junctions) are never followed, and enumeration errors abort the snapshot.
+VoidResult collectFiles(const std::filesystem::path& dir,
                   std::vector<std::filesystem::path>* files,
                   uint64_t* totalSize) {
   std::error_code ec;
   std::filesystem::directory_iterator it(
-      dir, std::filesystem::directory_options::skip_permission_denied, ec);
+      dir, ec);
   const std::filesystem::directory_iterator end;
   while (!ec && it != end) {
     const std::filesystem::path child = it->path();
     WIN32_FILE_ATTRIBUTE_DATA attr{};
-    if (GetFileAttributesExW(child.c_str(), GetFileExInfoStandard, &attr) &&
-        (attr.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0) {
+    if (!GetFileAttributesExW(child.c_str(), GetFileExInfoStandard, &attr)) {
+      return VoidResult::failure("无法读取存档属性: " + describe(child));
+    }
+    if ((attr.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0) {
       if ((attr.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
-        collectFiles(child, files, totalSize);
+        auto nested = collectFiles(child, files, totalSize);
+        if (!nested.ok) return nested;
       } else {
         files->push_back(child);
         *totalSize += fileSizeOf(attr);
@@ -91,6 +94,8 @@ void collectFiles(const std::filesystem::path& dir,
     }
     it.increment(ec);
   }
+  if (ec) return VoidResult::failure("无法完整枚举存档: " + describe(dir) + ": " + ec.message());
+  return VoidResult::success();
 }
 
 std::string relativeEntryName(const std::filesystem::path& root,
@@ -365,7 +370,8 @@ bool appendSafeEntryPath(const std::filesystem::path& root,
 }
 
 VoidResult copyTreeContents(const std::filesystem::path& sourceDir,
-                            const std::filesystem::path& targetDir) {
+                            const std::filesystem::path& targetDir,
+                            std::vector<std::filesystem::path>& added) {
   std::error_code ec;
   std::filesystem::create_directories(targetDir, ec);
   if (ec) {
@@ -379,7 +385,7 @@ VoidResult copyTreeContents(const std::filesystem::path& sourceDir,
   }
 
   std::filesystem::recursive_directory_iterator it(
-      sourceDir, std::filesystem::directory_options::skip_permission_denied,
+      sourceDir, std::filesystem::directory_options::none,
       ec);
   const std::filesystem::recursive_directory_iterator end;
   while (!ec && it != end) {
@@ -394,9 +400,13 @@ VoidResult copyTreeContents(const std::filesystem::path& sourceDir,
     } else if (it->is_regular_file(typeEc)) {
       std::filesystem::create_directories(target.parent_path(), typeEc);
       if (!typeEc) {
-        std::filesystem::copy_file(
-            entryPath, target,
-            std::filesystem::copy_options::overwrite_existing, typeEc);
+        const bool exists = std::filesystem::exists(target, typeEc);
+        if (!typeEc && std::filesystem::copy_file(
+                entryPath, target, exists ? std::filesystem::copy_options::overwrite_existing
+                                          : std::filesystem::copy_options::none,
+                typeEc) && !exists) {
+          added.push_back(target);
+        }
       }
     }
     if (typeEc) {
@@ -424,7 +434,7 @@ BackupService::BackupService(std::filesystem::path dataDir)
 }
 
 Result<BackupRecord> BackupService::createBackup(
-    const Game& game, const std::string& nowIso) {
+    const Game& game, const std::string& nowIso, bool skipUnchanged) {
   using ResultType = Result<BackupRecord>;
 
   if (game.savePaths.empty()) {
@@ -448,7 +458,8 @@ Result<BackupRecord> BackupService::createBackup(
     SourceInfo source;
     source.path = savePath.path;
     source.label = savePath.label;
-    collectFiles(root, &source.files, &source.sizeBytes);
+    auto collected = collectFiles(root, &source.files, &source.sizeBytes);
+    if (!collected.ok) return ResultType::failure(collected.error);
     std::sort(source.files.begin(), source.files.end());
     source.fileCount = static_cast<int>(source.files.size());
     source.relativeEntries.reserve(source.files.size());
@@ -457,6 +468,37 @@ Result<BackupRecord> BackupService::createBackup(
     }
     totalFiles += source.fileCount;
     sources.push_back(std::move(source));
+  }
+
+  // Compare bytes with the latest archive; timestamps alone can miss changes.
+  if (skipUnchanged) {
+    if (!totalFiles) return ResultType::success({});
+    auto records = listBackups(game.id);
+    if (!records.ok) return ResultType::failure(records.error);
+    if (!records.value.empty()) {
+      ZipReader reader;
+      std::string text;
+      if (reader.open(path::fromUtf8(records.value.front().zipPath)) &&
+          readZipEntry(&reader.archive, kManifestName, &text)) {
+        auto parsed = parseManifest(text, records.value.front().zipPath);
+        bool same = parsed.ok && parsed.value.gameId == game.id &&
+                    parsed.value.sources.size() == sources.size() &&
+                    mz_zip_reader_get_num_files(&reader.archive) == static_cast<mz_uint>(totalFiles + 1);
+        for (std::size_t i = 0; same && i < sources.size(); ++i) {
+          const auto& src = sources[i];
+          const auto& old = parsed.value.sources[i];
+          same = old.path == src.path && old.fileCount == src.fileCount &&
+                 old.sizeBytes == src.sizeBytes;
+          for (std::size_t j = 0; same && j < src.files.size(); ++j) {
+            std::string current, saved;
+            auto name = "saves/" + std::to_string(i) + "/" + src.relativeEntries[j];
+            same = readFileBytes(src.files[j], &current) &&
+                   readZipEntry(&reader.archive, name.c_str(), &saved) && current == saved;
+          }
+        }
+        if (same) return ResultType::success({});
+      }
+    }
   }
 
   json sourcesJson = json::array();
@@ -619,7 +661,9 @@ Result<std::vector<BackupRecord>> BackupService::listBackups(
 }
 
 VoidResult BackupService::restoreBackup(
-    const BackupRecord& record, const std::vector<SavePath>& targets) {
+    const BackupRecord& record, const std::vector<SavePath>& targets,
+    bool* writeStarted) {
+  if (writeStarted) *writeStarted = false;
   ZipReader reader;
   if (!reader.open(path::fromUtf8(record.zipPath))) {
     return VoidResult::failure("无法读取备份文件: " + record.zipPath);
@@ -633,6 +677,9 @@ VoidResult BackupService::restoreBackup(
   if (!parsed.ok) return VoidResult::failure(parsed.error);
   const Manifest& manifest = parsed.value;
 
+  if (!record.gameId.empty() && manifest.gameId != record.gameId) {
+    return VoidResult::failure("备份游戏不匹配");
+  }
   if (targets.size() != manifest.sources.size()) {
     return VoidResult::failure(
         "还原目标数量 (" + std::to_string(targets.size()) + ") 与备份源数量 (" +
@@ -739,19 +786,34 @@ VoidResult BackupService::restoreBackup(
     if (targetDir.empty()) {
       return VoidResult::failure("还原目标路径为空");
     }
-    // A manifest that declares files but ships no payload is truncated or
-    // tampered with; do not report a successful restore of nothing.
-    if (manifest.sources[i].fileCount > 0) {
-      std::error_code existsEc;
-      const bool payloadPresent =
-          std::filesystem::is_directory(sourceDir, existsEc);
-      if (!payloadPresent || existsEc) {
-        return VoidResult::failure("备份缺少存档目录: " + std::string(kSavesDir) +
-                                   "/" + std::to_string(i));
-      }
+    const auto& expected = manifest.sources[i];
+    std::vector<std::filesystem::path> files;
+    uint64_t bytes = 0;
+    if (std::filesystem::exists(sourceDir, ec)) {
+      auto scanned = collectFiles(sourceDir, &files, &bytes);
+      if (!scanned.ok) return scanned;
     }
-    auto copied = copyTreeContents(sourceDir, targetDir);
-    if (!copied.ok) return copied;
+    if (ec || expected.index != static_cast<int>(i) ||
+        expected.fileCount != static_cast<int>(files.size()) || expected.sizeBytes != bytes) {
+      return VoidResult::failure("备份清单不匹配: saves/" + std::to_string(i));
+    }
+  }
+
+  // Only write after validating ALL sources. Undo additions before
+  // the controller reapplies its snapshot of overwritten files.
+  std::vector<std::filesystem::path> added;
+  for (std::size_t i = 0; i < targets.size(); ++i) {
+    if (manifest.sources[i].fileCount == 0) continue;
+    if (writeStarted) *writeStarted = true;
+    auto copied = copyTreeContents(tempRoot / kSavesDir / std::to_string(i),
+                                   path::fromUtf8(targets[i].path), added);
+    if (!copied.ok) {
+      for (const auto& file : added) {
+        std::filesystem::remove(file, ec);
+        if (ec) copied.error += "; 清理新增文件失败: " + describe(file);
+      }
+      return copied;
+    }
   }
 
   return VoidResult::success();

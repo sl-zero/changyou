@@ -15,6 +15,7 @@ TEST(SettingsStore, RoundTripKeepsGeometrySortAndRetention) {
   settings.windowWidth = 1400;
   settings.windowHeight = 900;
   settings.sortMode = "name";
+  settings.autoBackup = true;
   settings.backupRetention = 20;
   ASSERT_TRUE(store.save(settings).ok);
 
@@ -25,6 +26,7 @@ TEST(SettingsStore, RoundTripKeepsGeometrySortAndRetention) {
   EXPECT_EQ(loaded.windowWidth, 1400);
   EXPECT_EQ(loaded.windowHeight, 900);
   EXPECT_EQ(loaded.sortMode, "name");
+  EXPECT_TRUE(loaded.autoBackup);
   EXPECT_EQ(loaded.backupRetention, 20);
 }
 
@@ -33,6 +35,7 @@ TEST(SettingsStore, CorruptOrMissingFileReturnsDefaults) {
   cy::SettingsStore store(tmp.path());
 
   cy::AppSettings missing = store.load();
+  EXPECT_FALSE(missing.autoBackup);
   EXPECT_FALSE(missing.hasWindowGeometry);
   EXPECT_EQ(missing.sortMode, "added");
   EXPECT_EQ(missing.backupRetention, 10);

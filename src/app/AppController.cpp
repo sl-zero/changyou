@@ -421,6 +421,10 @@ void AppController::saveGame(const QVariantMap& data) {
   }
 
   const QString id = data.value(QStringLiteral("id")).toString();
+  if (saveLocks_.contains(id)) {
+    emit errorOccurred(QStringLiteral("正在处理此游戏的存档，请稍后再试。"));
+    return;
+  }
   const Game* stored = library_->find(id.toUtf8().toStdString());
   if (stored == nullptr) {
     emit errorOccurred(QStringLiteral("找不到该游戏。"));
@@ -533,6 +537,10 @@ void AppController::saveGame(const QVariantMap& data) {
 }
 
 void AppController::removeGame(const QString& id) {
+  if (saveLocks_.contains(id)) {
+    emit errorOccurred(QStringLiteral("正在处理此游戏的存档，请稍后再试。"));
+    return;
+  }
   if (!library_) {
     emit errorOccurred(QStringLiteral("游戏库尚未初始化，请重启应用。"));
     return;
@@ -634,6 +642,10 @@ void AppController::setSortMode(const QString& mode) {
 }
 
 void AppController::setSavePaths(const QString& id, const QVariantList& paths) {
+  if (saveLocks_.contains(id)) {
+    emit errorOccurred(QStringLiteral("正在处理此游戏的存档，请稍后再试。"));
+    return;
+  }
   if (!library_) {
     emit errorOccurred(QStringLiteral("游戏库尚未初始化，请重启应用。"));
     return;
@@ -1062,15 +1074,18 @@ QUrl AppController::fileUrl(const QString& relativePath) const {
   return QUrl::fromLocalFile(QDir(dataDir_).filePath(relativePath));
 }
 
-void AppController::setExternalGameRunning(const QString& id, bool running) {
-  if (model_ == nullptr || id.isEmpty()) return;
-  if (model_->isRunning(id) == running) return;
-  model_->setRunning(id, running);
-  emit gameRunningChanged(id, running);
-  emit runningGameCountChanged();
+void AppController::setAutoBackup(bool enabled) {
+  if (settingsValues_.autoBackup == enabled) return;
+  settingsValues_.autoBackup = enabled;
+  persistSettings();
+  emit autoBackupChanged();
 }
 
 void AppController::launchGame(const QString& id) {
+  if (saveLocks_.contains(id)) {
+    emit errorOccurred(QStringLiteral("正在处理此游戏的存档，请稍后再试。"));
+    return;
+  }
   if (!library_) {
     emit errorOccurred(QStringLiteral("游戏库尚未初始化，请重启应用。"));
     return;
@@ -1201,11 +1216,11 @@ void AppController::launchGame(const QString& id) {
 
     QMetaObject::invokeMethod(
         self.data(),
-        [self, gameId, id, seconds, handle]() {
+        [self, gameId, id, seconds, handle, exited = waited.ok]() {
           AppController* controller = self.data();
           if (controller == nullptr) return;
 
-          if (seconds >= kMinimumSessionSeconds) {
+          if (exited && seconds >= kMinimumSessionSeconds) {
             const VoidResult recorded = controller->library_->recordSession(
                 gameId, seconds, time::nowIso8601());
             if (!recorded.ok) {
@@ -1225,6 +1240,7 @@ void AppController::launchGame(const QString& id) {
           if (const Game* current = controller->library_->find(gameId)) {
             controller->model_->refreshGame(*current);
           }
+          if (exited) emit controller->sessionEnded(id);
           emit controller->gameRunningChanged(id, false);
           emit controller->runningGameCountChanged();
           Logger::info("Session ended for " + gameId + " after " +

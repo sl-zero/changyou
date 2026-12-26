@@ -59,6 +59,7 @@ AppSettings SettingsStore::load() const {
     }
     settings.backupRetention =
         normalizedRetention(root.value("backupRetention", 10));
+    settings.autoBackup = root.value("autoBackup", false);
     settings.blueAccent = root.value("blueAccent", false);
 
     if (const auto window = root.find("window");
@@ -95,6 +96,7 @@ VoidResult SettingsStore::save(const AppSettings& settings) const {
   root["sortMode"] =
       isKnownSortMode(settings.sortMode) ? settings.sortMode : "added";
   root["backupRetention"] = normalizedRetention(settings.backupRetention);
+  root["autoBackup"] = settings.autoBackup;
   root["blueAccent"] = settings.blueAccent;
   if (settings.hasWindowGeometry && settings.windowWidth > 0 &&
       settings.windowHeight > 0) {

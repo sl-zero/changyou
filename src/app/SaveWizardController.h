@@ -16,7 +16,6 @@
 namespace cy {
 
 class AppController;
-class LaunchHandle;
 
 // Drives the first-run save-location wizard: captures a baseline before the
 // game starts, waits for the launched game (and its process tree) to exit, then
@@ -77,16 +76,6 @@ class SaveWizardController : public QObject {
   // after the user cancelled; it never touches or kills the game itself.
   std::atomic<bool> cancelled_{false};
   int generation_ = 0;
-
-  // PID of the game launched by this wizard, 0 when none is being watched.
-  // Main-thread only. Guards beginFirstRun against launching a second copy
-  // while the wizard-owned game is still running (AppController's active
-  // launch set only knows about launches it started itself).
-  uint32_t launchedPid_ = 0;
-  // True from a successful wizard launch until the watcher observes the whole
-  // process tree gone. Cleared even after cancel, so closing the wizard does
-  // not allow a second copy while the first game still runs.
-  std::atomic<bool> wizardGameRunning_{false};
 };
 
 }  // namespace cy

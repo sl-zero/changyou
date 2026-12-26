@@ -157,11 +157,8 @@ Result<std::vector<Game>> LibraryStore::load() const {
     return ResultType::failure("cannot access " + path::toUtf8(primaryFile) +
                                ": " + ec.message());
   }
-  if (!primaryExists) {
-    return ResultType::success({});
-  }
-
-  Result<std::vector<Game>> primary = readLibraryFile(primaryFile);
+  ResultType primary = primaryExists ? readLibraryFile(primaryFile)
+                                     : ResultType::failure("library.json missing");
   if (primary.ok) {
     return primary;
   }
@@ -175,7 +172,7 @@ Result<std::vector<Game>> LibraryStore::load() const {
                                backupEc.message());
   }
   if (!backupExists) {
-    return primary;
+    return primaryExists ? primary : ResultType::success({});
   }
 
   Result<std::vector<Game>> backup = readLibraryFile(backupFile);
@@ -225,7 +222,7 @@ VoidResult LibraryStore::save(const std::vector<Game>& games) const {
   const std::wstring tempWide = tempFile.wstring();
   const std::wstring backupWide = backupFile.wstring();
 
-  if (std::filesystem::exists(targetFile, ec)) {
+  if (std::filesystem::exists(targetFile, ec) && readLibraryFile(targetFile).ok) {
     if (!CopyFileW(targetWide.c_str(), backupWide.c_str(), FALSE)) {
       const DWORD code = GetLastError();
       std::filesystem::remove(tempFile, ec);

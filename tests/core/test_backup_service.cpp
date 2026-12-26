@@ -206,7 +206,7 @@ static std::string twoSourceManifest(const std::string& pathA,
   return manifest.dump();
 }
 
-TEST(BackupService, MidRestoreFailureRollbackRestoresPreRestoreSnapshot) {
+TEST(BackupService, MissingSecondPayloadStopsBeforeFirstWrite) {
   TempDir tmp;
   const std::filesystem::path saveA = tmp.path() / "a";
   const std::filesystem::path saveB = tmp.path() / "b";
@@ -227,7 +227,7 @@ TEST(BackupService, MidRestoreFailureRollbackRestoresPreRestoreSnapshot) {
   ASSERT_TRUE(preRestore.ok) << preRestore.error;
 
   // Crafted restore archive with two declared sources but only the first
-  // payload. The first target is overwritten, then the second target fails.
+  // payload. Neither target should be written.
   const std::filesystem::path zipPath = tmp.path() / "mid.zip";
   ASSERT_TRUE(makeZip(
       zipPath,
@@ -241,14 +241,51 @@ TEST(BackupService, MidRestoreFailureRollbackRestoresPreRestoreSnapshot) {
   const auto failed = svc.restoreBackup(broken, game.savePaths);
   EXPECT_FALSE(failed.ok);
   EXPECT_NE(failed.error.find("saves/1"), std::string::npos) << failed.error;
-  // Evidence of a partial write before the failure.
-  EXPECT_EQ(readAll(saveA / "slot.sav"), "partial");
-
-  // Best-effort rollback uses the pre-restore archive on the same targets.
-  const auto rolledBack = svc.restoreBackup(preRestore.value, game.savePaths);
-  ASSERT_TRUE(rolledBack.ok) << rolledBack.error;
   EXPECT_EQ(readAll(saveA / "slot.sav"), "v2");
   EXPECT_EQ(readAll(saveB / "slot.sav"), "v2");
+}
+
+TEST(BackupService, CopyFailureRemovesNewFilesOnly) {
+  TempDir tmp;
+  auto a = tmp.path() / "a";
+  auto b = tmp.path() / "b";
+  writeFile(a / "other.sav", "keep");
+  writeFile(b / "blocked", "not a directory");
+  auto zip = tmp.path() / "payload.zip";
+  ASSERT_TRUE(makeZip(zip, {
+      {"changyou-backup.json", twoSourceManifest(cy::path::toUtf8(a), cy::path::toUtf8(b))},
+      {"saves/0/new.sav", "partial"}, {"saves/1/blocked/test.sav", "partial"}}));
+  cy::BackupRecord record;
+  record.zipPath = cy::path::toUtf8(zip);
+  cy::BackupService service(tmp.path() / "data");
+  auto result = service.restoreBackup(record, {{cy::path::toUtf8(a), "A", true},
+                                               {cy::path::toUtf8(b), "B", false}});
+  EXPECT_FALSE(result.ok);
+  EXPECT_FALSE(std::filesystem::exists(a / "new.sav"));
+  EXPECT_EQ(readAll(a / "other.sav"), "keep");
+  EXPECT_EQ(readAll(b / "blocked"), "not a directory");
+}
+
+TEST(BackupService, AutoBackupDetectsSameSizeChangesAndSkipsDuplicates) {
+  TempDir tmp;
+  auto root = tmp.path() / "saves";
+  auto file = root / "slot.sav";
+  cy::Game game;
+  game.id = "g1";
+  game.savePaths = {{cy::path::toUtf8(root), "A", true}};
+  cy::BackupService service(tmp.path() / "data");
+  writeFile(file, "old");
+  auto first = service.createBackup(game, "2026-12-05T21:30:00+08:00", true);
+  ASSERT_TRUE(first.ok) << first.error;
+  EXPECT_FALSE(first.value.id.empty());
+  auto duplicate = service.createBackup(game, "2026-12-05T21:31:00+08:00", true);
+  ASSERT_TRUE(duplicate.ok);
+  EXPECT_TRUE(duplicate.value.id.empty());
+  writeFile(file, "new");
+  auto changed = service.createBackup(game, "2026-12-05T21:32:00+08:00", true);
+  ASSERT_TRUE(changed.ok);
+  EXPECT_FALSE(changed.value.id.empty());
+  EXPECT_EQ(service.listBackups("g1").value.size(), 2u);
 }
 
 TEST(BackupService, DeleteBackupRemovesArchiveAndSidecarOnly) {
