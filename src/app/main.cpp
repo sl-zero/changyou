@@ -22,6 +22,7 @@
 
 #ifdef CHANGYOU_UI_SMOKE
 #include "ThemeSmoke.h"
+#include "SessionSmoke.h"
 #endif
 
 namespace {
@@ -77,6 +78,10 @@ int main(int argc, char** argv) {
   // native Windows style does not support. Basic keeps custom styling
   // portable and avoids per-control warnings.
   QQuickStyle::setStyle(QStringLiteral("Basic"));
+
+#ifdef CHANGYOU_UI_SMOKE
+  if (app.arguments().contains("--session-smoke")) return runSessionSmoke();
+#endif
 
   // Declared before the engine so the controllers outlive it. Destruction is
   // reverse order: the engine goes first, then the wizard/backup controllers,

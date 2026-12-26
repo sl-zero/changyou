@@ -301,7 +301,7 @@ SoftDialog {
                         width: parent.width - 16
                         visible: coverPreview.status !== Image.Ready
                         text: qsTr("暂无封面")
-                        color: "#9AA0B4"
+                        color: Theme.textMuted
                         font.pixelSize: 12
                         horizontalAlignment: Text.AlignHCenter
                     }
@@ -403,7 +403,7 @@ SoftDialog {
 
                         Text {
                             Layout.fillWidth: true
-                            color: "#9AA0B4"
+                            color: Theme.textMuted
                             font.pixelSize: Theme.fontSmall
                             elide: Text.ElideMiddle
                             text: dialog.coverPath.length > 0
@@ -521,7 +521,7 @@ SoftDialog {
                 Layout.fillWidth: true
                 visible: savePathModel.count === 0
                 text: qsTr("尚未定位存档文件夹。")
-                color: "#9AA0B4"
+                color: Theme.textMuted
                 font.pixelSize: Theme.fontCaption
             }
 
@@ -617,7 +617,7 @@ SoftDialog {
                 Layout.fillWidth: true
                 visible: savePathModel.count === 0
                 text: qsTr("尚未定位存档文件夹，备份功能不可用。")
-                color: "#9AA0B4"
+                color: Theme.textMuted
                 font.pixelSize: Theme.fontCaption
                 wrapMode: Text.Wrap
             }

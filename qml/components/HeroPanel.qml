@@ -165,52 +165,13 @@ Item {
         border.color: Theme.dividerSoft
         clip: true
 
-        // ---- Default backdrop ----------------------------------------
+        // Match the palette while the full-bleed illustration decodes.
         Rectangle {
             anchors.fill: parent
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: Qt.rgba(1, 1, 1, 0.82) }
-                GradientStop {
-                    position: 0.55
-                    color: Qt.rgba(238 / 255, 245 / 255, 255 / 255, 0.62)
-                }
-                GradientStop {
-                    position: 1.0
-                    color: Qt.rgba(232 / 255, 247 / 255, 255 / 255, 0.44)
-                }
-            }
-
-            Rectangle {
-                width: 320
-                height: 320
-                radius: width / 2
-                color: Qt.rgba(1, 143 / 255, 177 / 255, 0.10)
-                anchors {
-                    right: parent.right
-                    top: parent.top
-                    rightMargin: -90
-                    topMargin: -130
-                }
-            }
-
-            Rectangle {
-                width: 220
-                height: 220
-                radius: width / 2
-                color: Qt.rgba(127 / 255, 183 / 255, 1, 0.10)
-                anchors {
-                    left: parent.left
-                    bottom: parent.bottom
-                    leftMargin: -80
-                    bottomMargin: -120
-                }
-            }
+            radius: Theme.radiusHero
+            color: Theme.bgMid
         }
 
-        // Default page art: the twilight floating library is used full-bleed
-        // here (with open sky on the left for the headline), so the 2000x1200
-        // asset is a real page background instead of a duplicated inset. The
-        // gradient above stays as the no-flash base while it decodes.
         RoundedImage {
             id: defaultBackdrop
             anchors.fill: parent
@@ -239,6 +200,7 @@ Item {
         // Keep the right side clear for the character and window.
         Rectangle {
             id: defaultScrim
+            radius: Theme.radiusHero
             anchors.fill: parent
             opacity: panel.showingGame ? 0 : 1
             visible: opacity > 0
@@ -466,13 +428,9 @@ Item {
 
                 Row {
                     spacing: 10
-                    Rectangle {
-                        width: 24
-                        height: 2
-                        anchors.verticalCenter: parent.verticalCenter
-                        color: Theme.accentStrong
-                    }
+                    SceneMark {}
                     Text {
+                        anchors.verticalCenter: parent.verticalCenter
                         text: Theme.blueAccent ? "RAINY  HOUR" : "AFTERGLOW"
                         color: Theme.accentStrong
                         font.family: "Segoe UI"

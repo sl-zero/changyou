@@ -315,7 +315,7 @@ SoftDialog {
                 Text {
                     Layout.fillWidth: true
                     elide: Text.ElideMiddle
-                    color: "#7C8299"
+                    color: Theme.textSecondary
                     font.pixelSize: 12
                     text: String(dialog.folderUrl).length > 0
                         ? dialog.pathFromUrl(dialog.folderUrl)
@@ -393,7 +393,7 @@ SoftDialog {
                             Layout.preferredWidth: 42
                             Layout.preferredHeight: 42
                             radius: 8
-                            color: "#F4F7FD"
+                            color: Theme.bgMid
                             border.width: 1
                             border.color: "#14000000"
 
@@ -401,7 +401,7 @@ SoftDialog {
                                 anchors.centerIn: parent
                                 visible: candidateIcon.status !== Image.Ready
                                 text: qsTr("EXE")
-                                color: "#9AA0B4"
+                                color: Theme.textMuted
                                 font.pixelSize: 10
                                 font.bold: true
                             }
@@ -432,7 +432,7 @@ SoftDialog {
 
                             Text {
                                 Layout.fillWidth: true
-                                color: "#7C8299"
+                                color: Theme.textSecondary
                                 font.pixelSize: 11
                                 elide: Text.ElideRight
                                 text: (model.productName
@@ -442,7 +442,7 @@ SoftDialog {
 
                             Text {
                                 Layout.fillWidth: true
-                                color: "#9AA0B4"
+                                color: Theme.textMuted
                                 font.pixelSize: 10
                                 elide: Text.ElideRight
                                 text: model.reasonsText
@@ -453,13 +453,13 @@ SoftDialog {
                             implicitWidth: scoreLabel.implicitWidth + 14
                             implicitHeight: 22
                             radius: 11
-                            color: "#FFEFF5"
+                            color: Theme.accentSoft
 
                             Text {
                                 id: scoreLabel
                                 anchors.centerIn: parent
                                 text: qsTr("推荐 %1").arg(model.score)
-                                color: Theme.accent
+                                color: Theme.accentStrong
                                 font.pixelSize: 10
                                 font.bold: true
                             }
@@ -500,7 +500,7 @@ SoftDialog {
                         width: parent.width - 14
                         visible: dialog.coverPreviewUrl.length === 0
                         text: qsTr("封面会在添加时\n从 exe 图标自动生成")
-                        color: "#9AA0B4"
+                        color: Theme.textMuted
                         font.pixelSize: 11
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.Wrap

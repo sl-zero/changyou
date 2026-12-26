@@ -49,7 +49,7 @@ bool readFileBytes(const std::filesystem::path& p, std::string* out) {
   if (!out->empty()) {
     in.read(out->data(), static_cast<std::streamsize>(out->size()));
   }
-  return in.good() || in.eof();
+  return in.good();
 }
 
 bool writeFileBytes(const std::filesystem::path& p, const void* data,
@@ -74,8 +74,7 @@ VoidResult collectFiles(const std::filesystem::path& dir,
                   std::vector<std::filesystem::path>* files,
                   uint64_t* totalSize) {
   std::error_code ec;
-  std::filesystem::directory_iterator it(
-      dir, ec);
+  std::filesystem::directory_iterator it(dir, ec);
   const std::filesystem::directory_iterator end;
   while (!ec && it != end) {
     const std::filesystem::path child = it->path();
@@ -94,7 +93,8 @@ VoidResult collectFiles(const std::filesystem::path& dir,
     }
     it.increment(ec);
   }
-  if (ec) return VoidResult::failure("无法完整枚举存档: " + describe(dir) + ": " + ec.message());
+  if (ec) return VoidResult::failure("无法完整枚举存档: " + describe(dir) +
+                                     ": " + ec.message());
   return VoidResult::success();
 }
 

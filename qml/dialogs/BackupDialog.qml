@@ -260,7 +260,7 @@ SoftDialog {
                             text: targetRow.modelData.label
                                 ? String(targetRow.modelData.label)
                                 : qsTr("存档 %1").arg(targetRow.index + 1)
-                            color: Theme.accent
+                            color: Theme.accentStrong
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.fontSmall
                             font.bold: true
@@ -506,7 +506,7 @@ SoftDialog {
                     width: backupList.width
                     implicitHeight: 66
                     radius: 10
-                    color: "#F8FBFF"
+                    color: Theme.dialogBg
                     border.width: 1
                     border.color: "#14000000"
 

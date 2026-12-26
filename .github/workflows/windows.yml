@@ -56,3 +56,18 @@ jobs:
           name: changyou-themes
           path: previews/*.png
           if-no-files-found: error
+      - name: Assemble portable preview without test hooks
+        if: matrix.config == 'Release'
+        run: |
+          cmake -S . -B build -DCHANGYOU_UI_SMOKE=OFF
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:CL = "/MP4"
+          ./scripts/deploy.ps1
+          New-Item -ItemType File dist/changyou/portable.flag
+      - uses: actions/upload-artifact@v4
+        if: matrix.config == 'Release'
+        with:
+          name: changyou-preview-win64
+          path: dist/changyou/
+          if-no-files-found: error
+          retention-days: 14

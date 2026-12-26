@@ -431,7 +431,7 @@ SoftDialog {
                         width: ListView.view.width
                         implicitHeight: 86
                         radius: 10
-                        color: candidateCard.selected ? "#FFE8F0" : "#FFFFFF"
+                        color: candidateCard.selected ? Theme.accentSoft : Theme.surfaceStrong
                         border.width: 1
                         border.color: candidateCard.selected
                             ? Theme.accent
@@ -477,7 +477,7 @@ SoftDialog {
                                             id: primaryLabel
                                             anchors.centerIn: parent
                                             text: qsTr("主存档")
-                                            color: Theme.accent
+                                            color: Theme.accentStrong
                                             font.pixelSize: Theme.fontSmall
                                             font.bold: true
                                         }

@@ -945,7 +945,9 @@ Window {
 
         contentItem: Text {
             width: 420
-            text: qsTr("游戏仍在运行，退出将丢失本次时长记录。是否仍然退出？")
+            text: App.autoBackup
+                ? qsTr("游戏仍在运行。现在退出将丢失本次时长记录，也不会自动备份。仍要退出吗？")
+                : qsTr("游戏仍在运行，退出将丢失本次时长记录。是否仍然退出？")
             color: Theme.text
             font.family: Theme.fontFamily
             font.pixelSize: Theme.fontBody

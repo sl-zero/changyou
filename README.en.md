@@ -13,8 +13,8 @@ Version **0.1.0** · GPL-3.0
 ## Features
 
 - **Library and hero panel** — All / Recent / Favorites views, hover preview,
-  click to pin, double-click to launch. The default page follows the accent
-  theme (sunset for sakura pink, rainy blue hour for light blue).
+  click to pin, double-click to launch. Switch between sunset and rain on the
+  home screen. The sidebar, cards, and dialogs follow the selected palette.
 - **Adding games** — Scan a folder asynchronously (cancelable) and rank
   executable candidates by name, size, and product name. Pick launch
   arguments, a working directory, or a custom cover. Cover art prefers the
@@ -26,11 +26,18 @@ Version **0.1.0** · GPL-3.0
 - **Save-location discovery** — Captures a baseline before the first launch,
   rescans after the game exits, and scores candidate folders using directory
   names, save extensions, game names, and user-data roots. Manual selection is
-  always available.
+  always available. Windows directory notifications supplement snapshots
+  where supported. They cannot identify the process that wrote a file.
+- **Automatic backups** are off by default. Enable them in Settings and
+  configure a save folder. Keep ChangYou open until the game process tree
+  exits. Empty saves and byte-identical copies of the latest archive are skipped.
+  Launches through the save wizard also count toward play time.
 - **Backup and restore** — Packs save folders into zip archives with a
   manifest, validates every entry against zip-slip, writes through `.tmp` and
   atomically replaces the archive, and creates a pre-restore snapshot. Backup
-  and restore are blocked while a game is running.
+  and restore are blocked while a game is running. Restore checks file counts
+  and total bytes for every source before writing, keeps unrelated files and
+  attempts rollback after a partial write failure.
 - **Search, sort, favorites, tray, DPI** — `Ctrl+F` search, four sort modes,
   favorites and recent views, `Ctrl+O` add, `F5` reload, `Shift+F10` context
   menu, 125%/150% fractional scaling, and a 1080×680 minimum window.
@@ -124,7 +131,9 @@ license texts, and writes `dist/changyou/`. The output is gitignored.
 ## Tests
 
 `core_tests` is built with GoogleTest and `gtest_discover_tests` registers each
-case with CTest. The current baseline is **41/41 passing** in Debug and Release.
+case with CTest. [Windows CI](.github/workflows/windows.yml) builds Debug and Release
+with `-DCHANGYOU_UI_SMOKE=ON` for the wizard, play time and automatic backup
+integration test. The Release job also captures both themes.
 `TestGame` is a small helper executable used by launch/save tests.
 
 ## Project layout

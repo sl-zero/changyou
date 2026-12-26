@@ -149,7 +149,7 @@ SoftDialog {
         }
 
         Text {
-            text: qsTr("主色调")
+            text: qsTr("界面主题")
             color: Theme.text
             font.pixelSize: Theme.fontBody
             font.bold: true

@@ -113,7 +113,7 @@ Item {
         flickDeceleration: 2500
 
         ScrollBar.vertical: SoftScrollBar {
-            policy: ScrollBar.AsNeeded
+            policy: view.count ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff
         }
 
         delegate: GameCard {
@@ -218,28 +218,33 @@ Item {
             border.width: 1
             border.color: Theme.dividerSoft
 
+            SceneMark {
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.margins: 10
+                width: 76
+                height: 76
+                ink: Theme.accent
+                opacity: 0.18
+                rotation: rain ? 0 : 18
+            }
+
             Row {
                 anchors.fill: parent
                 anchors.margins: 16
                 spacing: 16
 
-                Rectangle {
+                RoundedImage {
                     width: 210
                     height: parent.height
+                    asynchronous: true
+                    cache: true
+                    fillMode: Image.PreserveAspectCrop
+                    smooth: true
                     radius: Theme.radiusSmall
-                    clip: true
-                    color: Theme.surface
-
-                    Image {
-                        anchors.fill: parent
-                        asynchronous: true
-                        cache: true
-                        fillMode: Image.PreserveAspectCrop
-                        smooth: true
-                        source: Theme.emptyLibraryArt
-                        sourceSize.width: 420
-                        sourceSize.height: 336
-                    }
+                    source: Theme.emptyLibraryArt
+                    sourceWidth: 420
+                    sourceHeight: 336
                 }
 
                 Column {

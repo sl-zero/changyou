@@ -64,6 +64,7 @@ void SaveWizardController::setState(const QString& state) {
 }
 
 void SaveWizardController::fail(const QString& message) {
+  snapshot_.reset();
   setState(QStringLiteral("error"));
   emit failed(message);
 }
@@ -277,7 +278,7 @@ void SaveWizardController::finishAndAnalyze() {
     // save location (nor pre-selected).
     //
     // A session-modified directory also needs a relation signal to this game:
-    // newly created, a save-like directory name, or the game name in its path.
+    // a save-like name, the game name in its path or a changed dedicated save.
     // Background apps (WebView/antivirus) modify their own .db files while the
     // measured game runs and would otherwise appear as "save locations".
     const std::size_t rawCount = found.value.size();
@@ -428,6 +429,7 @@ void SaveWizardController::saveSelection(const QVariantList& selectedPaths) {
   // watcher thread still releases the job handle after it exits.
   cancelled_.store(true);
   ++generation_;
+  snapshot_.reset();
   setState(QStringLiteral("saved"));
   emit finished(gameId_);
 }

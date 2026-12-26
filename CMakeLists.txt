@@ -67,9 +67,9 @@ qt_add_executable(changyou WIN32
   src/app/BackupController.cpp)
 option(CHANGYOU_UI_SMOKE "Enable isolated theme captures in Windows CI" OFF)
 if(CHANGYOU_UI_SMOKE)
-  target_compile_definitions(changyou PRIVATE CHANGYOU_UI_SMOKE)
-  target_sources(changyou PRIVATE tests/app/ThemeSmoke.h)
-  target_include_directories(changyou PRIVATE tests/app)
+  set_property(SOURCE src/app/main.cpp APPEND PROPERTY COMPILE_DEFINITIONS CHANGYOU_UI_SMOKE)
+  target_sources(changyou PRIVATE tests/app/ThemeSmoke.h tests/app/SessionSmoke.h)
+  set_property(SOURCE src/app/main.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/tests/app")
 endif()
 
 qt_add_qml_module(changyou
@@ -85,6 +85,7 @@ qt_add_qml_module(changyou
     qml/components/SoftScrollBar.qml
     qml/components/LibraryGrid.qml
     qml/components/Sidebar.qml
+    qml/components/SceneMark.qml
     qml/components/HeroPanel.qml
     qml/components/ContextMenu.qml
     qml/components/AppIcon.qml
@@ -196,3 +197,10 @@ include(GoogleTest)
 gtest_discover_tests(core_tests
   PROPERTIES ENVIRONMENT "TEST_GAME_PATH=$<TARGET_FILE:TestGame>")
 add_dependencies(core_tests TestGame)
+
+if(CHANGYOU_UI_SMOKE)
+  add_dependencies(changyou TestGame)
+  add_test(NAME Session.WizardLaunchBackupAndDedupe COMMAND changyou --session-smoke)
+  set_tests_properties(Session.WizardLaunchBackupAndDedupe PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 160)
+endif()
