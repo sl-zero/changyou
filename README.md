@@ -7,7 +7,14 @@ Windows 本地游戏启动器。把散落在磁盘里的游戏收进一个轻盈
 
 版本 **0.1.0** · GPL-3.0
 
-![畅游首页](docs/screenshots/home.png)
+![樱色晚霞主题首页](docs/screenshots/home.png)
+
+<details>
+<summary>查看「雨幕蓝调」主题</summary>
+
+![雨幕蓝调主题首页](docs/screenshots/rain.png)
+
+</details>
 
 ## 功能
 

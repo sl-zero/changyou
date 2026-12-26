@@ -8,7 +8,14 @@ hero panel, launch it, track play time, locate save folders, and back them up.
 
 Version **0.1.0** · GPL-3.0
 
-![ChangYou home screen](docs/screenshots/home.png)
+![Sunset theme](docs/screenshots/home.png)
+
+<details>
+<summary>View the rain theme</summary>
+
+![Rain theme](docs/screenshots/rain.png)
+
+</details>
 
 ## Features
 
