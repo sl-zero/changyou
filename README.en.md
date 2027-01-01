@@ -6,7 +6,12 @@ A lightweight local game launcher for Windows. ChangYou gathers games scattered
 across your drives into one pastel library: browse covers, preview a game in the
 hero panel, launch it, track play time, locate save folders, and back them up.
 
-Version **0.1.0** · GPL-3.0
+[Download v0.2.0 for Windows x64](https://github.com/sl-zero/changyou/releases/download/v0.2.0/ChangYou-0.2.0-win64.zip) · [Release notes](https://github.com/sl-zero/changyou/releases/tag/v0.2.0) · GPL-3.0
+
+Extract the ZIP and open `changyou/changyou.exe`. The portable build stores its library
+and backups in the adjacent `data/` folder by default. To upgrade, close ChangYou,
+back up your existing data and extract the new version into a fresh folder.
+To keep using `%APPDATA%\ChangYou`, remove the new `portable.flag` before first launch.
 
 ![Sunset theme](docs/screenshots/home.png)
 

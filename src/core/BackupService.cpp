@@ -38,7 +38,7 @@ constexpr char kManifestName[] = "changyou-backup.json";
 constexpr std::size_t kMaxManifestBytes = 4 * 1024 * 1024;
 constexpr char kSavesDir[] = "saves";
 constexpr char kBackupsDir[] = "backups";
-constexpr char kAppVersion[] = "0.1.0";
+constexpr char kAppVersion[] = CHANGYOU_VERSION;
 constexpr mz_uint kCompressionLevel = 6;  // deflate level 6 per the plan
 
 using nlohmann::json;

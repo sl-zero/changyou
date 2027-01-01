@@ -8,12 +8,12 @@
 IDI_APPICON ICON "@CHANGYOU_ICON_PATH@"
 
 // Resource id 1 is CREATEPROCESS_MANIFEST_RESOURCE_ID. The manifest declares
-// asInvoker and longPathAware (see src/app/changyou.manifest).
+// asInvoker and longPathAware (see src/app/changyou.manifest.in).
 1 RT_MANIFEST "@CHANGYOU_MANIFEST_PATH@"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 0,1,0,0
- PRODUCTVERSION 0,1,0,0
+ FILEVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
+ PRODUCTVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS 0x40004L
@@ -26,12 +26,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "ChangYou contributors"
             VALUE "FileDescription", "ChangYou game launcher"
-            VALUE "FileVersion", "0.1.0"
+            VALUE "FileVersion", "@PROJECT_VERSION@"
             VALUE "InternalName", "changyou"
             VALUE "LegalCopyright", "Copyright (C) 2026 ChangYou contributors"
             VALUE "OriginalFilename", "changyou.exe"
             VALUE "ProductName", "ChangYou"
-            VALUE "ProductVersion", "0.1.0"
+            VALUE "ProductVersion", "@PROJECT_VERSION@"
         END
     END
     BLOCK "VarFileInfo"

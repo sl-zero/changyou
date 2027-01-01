@@ -281,6 +281,8 @@ inline int runInteractionSmoke(int (*test)(const interaction::Session&), int gam
       &app, nullptr, cy::SaveWizardController::ScanScope::GameFoldersOnly);
   cy::BackupController backup(&app);
   if (!app.initialize().ok) return interaction::fail("initialize");
+  if (app.appVersion() != QStringLiteral(CHANGYOU_VERSION))
+    return interaction::fail("settings version differs from the build");
   const QStringList titles{"星灯车站", "海岸来信", "月夜城堡", "雨后森林", "暮色航线", "极光日记"};
   for (int i = 0; i < gameCount; ++i) {
     const auto title = titles.value(i, QStringLiteral("旅途 %1").arg(i));

@@ -5,7 +5,11 @@
 Windows 本地游戏启动器。把散落在磁盘里的游戏收进一个轻盈的书架：左栏导航、
 右侧游戏库、Hero 预览、双击启动，并支持存档定位、备份与还原。
 
-版本 **0.1.0** · GPL-3.0
+[下载 v0.2.0 Windows x64 便携版](https://github.com/sl-zero/changyou/releases/download/v0.2.0/ChangYou-0.2.0-win64.zip) · [更新说明](https://github.com/sl-zero/changyou/releases/tag/v0.2.0) · GPL-3.0
+
+解压后打开 `changyou/changyou.exe`。便携版默认将游戏库和备份保存在程序旁的 `data/` 中。
+从旧版升级时请先关闭畅游，备份原数据目录，并将新版解压到新位置。
+如需沿用 `%APPDATA%\ChangYou` 游戏库，请在首次启动前移除新版目录里的 `portable.flag`。
 
 ![樱色晚霞主题首页](docs/screenshots/home.png)
 

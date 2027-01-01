@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(changyou VERSION 0.1.0 LANGUAGES CXX)
+project(changyou VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -37,16 +37,15 @@ add_library(changyou_core STATIC
   src/core/ProcessLauncher.cpp)
 # third_party provides the vendored nlohmann/json single header.
 target_include_directories(changyou_core PUBLIC src third_party)
+target_compile_definitions(changyou_core PUBLIC CHANGYOU_VERSION="${PROJECT_VERSION}")
 # Core APIs use UTF-8 strings; keep source and execution charsets UTF-8.
 target_compile_options(changyou_core PUBLIC $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
 target_link_libraries(changyou_core PUBLIC shell32 ole32 version miniz)
 
-# Embed the application icon, asInvoker/longPathAware manifest and 0.1.0
-# VERSIONINFO in the PE resources. configure_file keeps the source tree free of
-# a machine-specific path.
+# Runtime metadata, save archives and Windows resources share one version.
 set(CHANGYOU_ICON_PATH "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/changyou.ico")
-set(CHANGYOU_MANIFEST_PATH
-  "${CMAKE_CURRENT_SOURCE_DIR}/src/app/changyou.manifest")
+set(CHANGYOU_MANIFEST_PATH "${CMAKE_CURRENT_BINARY_DIR}/changyou.manifest")
+configure_file(src/app/changyou.manifest.in "${CHANGYOU_MANIFEST_PATH}" @ONLY)
 configure_file(src/app/changyou.rc.in
   "${CMAKE_CURRENT_BINARY_DIR}/changyou.rc" @ONLY)
 

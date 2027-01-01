@@ -72,8 +72,19 @@ try {
     # longPathAware declaration survived so a packaging regression cannot ship
     # an exe that silently loses >260-character path support.
     $distExe = Join-Path $DistDir "changyou.exe"
+    $versionInfo = (Get-Item -LiteralPath $distExe).VersionInfo
+    $appVersion = $versionInfo.ProductVersion
+    $cache = Join-Path $BuildDir "CMakeCache.txt"
+    $expected = '^CMAKE_PROJECT_VERSION:STATIC=' + [regex]::Escape($appVersion) + '$'
+    if ($appVersion -notmatch '^\d+\.\d+\.\d+$' -or $versionInfo.FileVersion -ne $appVersion -or
+        !(Select-String -LiteralPath $cache -Pattern $expected -Quiet)) {
+        throw "The executable version does not match the configured project."
+    }
     $exeText = [System.Text.Encoding]::UTF8.GetString(
         [System.IO.File]::ReadAllBytes($distExe))
+    if (!$exeText.Contains('version="' + $appVersion + '.0"')) {
+        throw "The embedded application manifest has an unexpected version."
+    }
     if ($exeText -notmatch "longPathAware") {
         throw "dist/changyou.exe has no longPathAware manifest resource."
     }
@@ -132,7 +143,7 @@ try {
         }
     }
     @"
-ChangYou 0.1.0 licenses
+ChangYou $appVersion licenses
 =======================
 
 GPL-3.0.txt              Application code (GPL-3.0).

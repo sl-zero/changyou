@@ -849,7 +849,7 @@ void AppController::openLogFolder() const {
   shellOpen(QDir::toNativeSeparators(folder).toStdWString(), {});
 }
 
-QString AppController::appVersion() const { return QStringLiteral("0.1.0"); }
+QString AppController::appVersion() const { return QCoreApplication::applicationVersion(); }
 
 void AppController::scanFolder(const QUrl& folder) {
   QString target = folder.toLocalFile();

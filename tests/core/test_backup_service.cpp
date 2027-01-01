@@ -42,6 +42,21 @@ TEST(BackupService, RoundTripRestoresFiles) {
   auto b = svc.createBackup(g, "2026-12-05T21:30:00+08:00");
   ASSERT_TRUE(b.ok) << b.error;
 
+  // Inspect the actual ZIP rather than the in-memory backup record.
+  const auto bytes = readAll(cy::path::fromUtf8(b.value.zipPath));
+  mz_zip_archive archive{};
+  ASSERT_TRUE(mz_zip_reader_init_mem(&archive, bytes.data(), bytes.size(), 0));
+  size_t length = 0;
+  void* raw = mz_zip_reader_extract_file_to_heap(
+      &archive, "changyou-backup.json", &length, 0);
+  mz_zip_reader_end(&archive);
+  ASSERT_NE(raw, nullptr);
+  const std::string text(static_cast<const char*>(raw), length);
+  mz_free(raw);
+  const auto metadata = nlohmann::json::parse(text);
+  EXPECT_EQ(metadata.at("appVersion").get<std::string>(), CHANGYOU_VERSION);
+  EXPECT_EQ(metadata.at("schemaVersion").get<int>(), 1);
+
   writeFile(save / "slot1.sav", "new");
   std::filesystem::remove(save / "slot2.sav");
   auto r = svc.restoreBackup(b.value, g.savePaths);

@@ -1,13 +1,13 @@
 # 第三方软件与素材声明
 
-畅游（ChangYou）0.1.0。应用代码以 GNU GPL v3.0 发布，全文见 [LICENSE](LICENSE)。
+畅游（ChangYou）0.2.0。应用代码以 GNU GPL v3.0 发布，全文见 [LICENSE](LICENSE)。
 本文件汇总随应用分发或用于构建/测试的第三方组件与素材。若与上游许可证有冲突，
 以上游许可证原文为准。
 
 ## 1. 应用代码
 
 - 名称：ChangYou / 畅游
-- 版本：0.1.0
+- 版本：0.2.0
 - 许可：GNU General Public License v3.0（GPL-3.0）
 - 版权：Copyright (C) 2026 ChangYou contributors
 - 许可证全文：`LICENSE`（GNU 官方 GPL-3.0 文本）

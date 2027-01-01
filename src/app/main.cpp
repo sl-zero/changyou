@@ -69,10 +69,8 @@ int main(int argc, char** argv) {
   QGuiApplication::setHighDpiScaleFactorRoundingPolicy(
       Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
   QGuiApplication app(argc, argv);
-  // Keep the runtime metadata, the Settings dialog version and the release tag
-  // on the same 0.1.0 value.
   QCoreApplication::setApplicationName(QStringLiteral("ChangYou"));
-  QCoreApplication::setApplicationVersion(QStringLiteral("0.1.0"));
+  QCoreApplication::setApplicationVersion(QStringLiteral(CHANGYOU_VERSION));
   QCoreApplication::setOrganizationName(QStringLiteral("ChangYou"));
   QGuiApplication::setApplicationDisplayName(QStringLiteral("畅游"));
   // The .ico is registered in the qrc for the window/taskbar icon and is also
