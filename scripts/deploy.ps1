@@ -8,8 +8,9 @@
 
 param(
     [string]$QtDir = "C:/Qt/6.8.3/msvc2022_64",
-    [string]$BuildDir = "build",
+    [string]$BuildDir = "build/portable",
     [string]$DistDir = "dist/changyou",
+    [string]$ArchivePath = "dist/ChangYou-win64.zip",
     [string]$Config = "Release",
     [string]$Generator = "Visual Studio 17 2022",
     [string]$Arch = "x64"
@@ -20,6 +21,17 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 try {
+    # Never deploy into a previously used portable library. Keep repeated
+    # default builds side by side, without replacing an earlier artifact.
+    if (!$PSBoundParameters.ContainsKey('DistDir') -and !$PSBoundParameters.ContainsKey('ArchivePath') -and
+        ((Test-Path -LiteralPath $DistDir) -or (Test-Path -LiteralPath $ArchivePath))) {
+        $folder = 'dist/' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff')
+        $DistDir = Join-Path $folder 'changyou'
+        $ArchivePath = Join-Path $folder 'ChangYou-win64.zip'
+    }
+    if ((Test-Path -LiteralPath $ArchivePath) -or (Test-Path -LiteralPath $DistDir)) {
+        throw 'Use new staging and ZIP paths to preserve previous builds and local data.'
+    }
     if (-not (Test-Path (Join-Path $QtDir "bin/windeployqt.exe"))) {
         throw "windeployqt.exe not found under $QtDir. Run scripts/install-qt.ps1 first."
     }
@@ -44,7 +56,7 @@ try {
         throw "cmake.exe not found. Install Visual Studio 2022 with the CMake tools component."
     }
 
-    & $cmake -S . -B $BuildDir -G $Generator -A $Arch "-DCMAKE_PREFIX_PATH=$QtDir"
+    & $cmake -S . -B $BuildDir -G $Generator -A $Arch "-DCMAKE_PREFIX_PATH=$QtDir" -DCHANGYOU_UI_SMOKE=OFF
     if ($LASTEXITCODE -ne 0) { throw "CMake configure failed" }
 
     & $cmake --build $BuildDir --config $Config --parallel
@@ -53,7 +65,7 @@ try {
     $exe = Join-Path $BuildDir "$Config/changyou.exe"
     if (-not (Test-Path $exe)) { throw "Missing build output: $exe" }
 
-    New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
+    New-Item -ItemType Directory -Path $DistDir | Out-Null
     Copy-Item -Path $exe -Destination (Join-Path $DistDir "changyou.exe") -Force
 
     # The PE manifest is embedded by changyou.rc (#1 RT_MANIFEST). Verify the
@@ -165,6 +177,8 @@ Copyright (C) 2026 ChangYou contributors.
         throw "dist is incomplete; missing: $($missing -join ', ')"
     }
 
+    New-Item -ItemType File -Path (Join-Path $DistDir "portable.flag") | Out-Null
+    & (Join-Path $PSScriptRoot "package-portable.ps1") -SourceDir $DistDir -ArchivePath $ArchivePath
     $bytes = (Get-ChildItem -Path $DistDir -Recurse -File |
               Measure-Object -Property Length -Sum).Sum
     $files = (Get-ChildItem -Path $DistDir -Recurse -File).Count

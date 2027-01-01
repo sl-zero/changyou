@@ -31,6 +31,9 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:CL = "/MP4"
           cmake --build build --config ${{ matrix.config }} --parallel
+      - name: Check QML types and bindings
+        if: matrix.config == 'Release'
+        run: cmake --build build --config Release --target all_qmllint --parallel
       - name: Run CTest
         run: |
           $env:PATH = "C:/Qt/6.8.3/msvc2022_64/bin;$env:PATH"
@@ -59,15 +62,13 @@ jobs:
       - name: Assemble portable preview without test hooks
         if: matrix.config == 'Release'
         run: |
-          cmake -S . -B build -DCHANGYOU_UI_SMOKE=OFF
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:CL = "/MP4"
-          ./scripts/deploy.ps1
-          New-Item -ItemType File dist/changyou/portable.flag
+          ./scripts/deploy.ps1 -BuildDir build -DistDir dist/portable/changyou
       - uses: actions/upload-artifact@v4
         if: matrix.config == 'Release'
         with:
           name: changyou-preview-win64
-          path: dist/changyou/
+          # Upload the parent so the artifact ZIP retains changyou/ exactly once.
+          path: dist/portable/
           if-no-files-found: error
           retention-days: 14
