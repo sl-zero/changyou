@@ -1,17 +1,20 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
 import ChangYou
 
-// Add-game wizard: pick a folder (or exe), review ranked candidates, edit the
-// launch details and confirm. Save-location discovery is a stored
-// choice for now.
+// Let users choose the source before opening a native picker. A dropped
+// folder or executable skips this step and goes directly to the scanner.
 SoftDialog {
     id: dialog
 
     width: Math.min(760, Overlay.overlay ? Overlay.overlay.width - 64 : 760)
-    height: Math.min(680, Overlay.overlay ? Overlay.overlay.height - 48 : 680)
+    readonly property int formHeight: 418 + Math.min(candidateModel.count * 68, 196)
+        + (advancedOptions.visible ? 132 : 0)
+    height: Math.min(formHeight, Overlay.overlay ? Overlay.overlay.height - 48 : formHeight)
     title: qsTr("添加游戏")
 
     property string errorText: ""
@@ -60,14 +63,14 @@ SoftDialog {
     function openEmpty() {
         resetForm()
         open()
-        Qt.callLater(function() { folderDialog.open() })
+        folderButton.forceActiveFocus(Qt.TabFocusReason)
     }
 
     function scanFolder(url) {
         resetForm()
         folderUrl = url
         open()
-        var folderName = fileNameFromPath(pathFromUrl(url))
+        var folderName = fileNameFromPath(App.localPath(url))
         if (folderName.length > 0) nameField.text = cleanedName(folderName)
         App.scanFolder(url)
     }
@@ -78,7 +81,7 @@ SoftDialog {
         pendingExeUrl = String(url)
         selectedExeUrl = url
         open()
-        var path = pathFromUrl(url)
+        var path = App.localPath(url)
         var parent = parentPath(path)
         var parentName = fileNameFromPath(parent)
         nameField.text = cleanedName(parentName.length > 0
@@ -91,6 +94,8 @@ SoftDialog {
     function selectCandidate(index) {
         if (index < 0 || index >= candidateModel.count) return
         selectedIndex = index
+        candidateList.currentIndex = index
+        candidateList.positionViewAtIndex(index, ListView.Contain)
         var candidate = candidateModel.get(index)
         autoCoverUrl = candidate.iconUrl ? String(candidate.iconUrl) : ""
         selectedExeUrl = candidate.url && String(candidate.url).length > 0
@@ -116,6 +121,7 @@ SoftDialog {
         }
         if (nameField.text.trim().length === 0) {
             errorText = qsTr("请填写游戏名称。")
+            nameField.forceActiveFocus()
             return
         }
         errorText = ""
@@ -140,22 +146,8 @@ SoftDialog {
         coverUrl = ""
     }
 
-    function pathFromUrl(url) {
-        var text = String(url)
-        if (text.indexOf("file:///") === 0) {
-            text = text.substring(8)
-            try {
-                return decodeURIComponent(text)
-            } catch (error) {
-                return text
-            }
-        }
-        if (text.indexOf("file://") === 0) text = text.substring(7)
-        return text
-    }
-
     function parentUrl(url) {
-        var path = pathFromUrl(url).replace(/[\\/]+$/, "")
+        var path = App.localPath(url).replace(/[\\/]+$/, "")
         var index = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"))
         return index > 0 ? App.toFileUrl(path.substring(0, index)) : ""
     }
@@ -240,7 +232,7 @@ SoftDialog {
                     }
                 }
                 if (!found) {
-                    var manualPath = dialog.pathFromUrl(target)
+                    var manualPath = App.localPath(target)
                     candidateModel.insert(0, {
                         "path": manualPath,
                         "fileName": dialog.fileNameFromPath(manualPath),
@@ -280,17 +272,8 @@ SoftDialog {
         }
     }
 
-    contentItem: ScrollView {
+    contentItem: FormScroll {
         id: contentScroll
-        clip: true
-        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-        ScrollBar.vertical: SoftScrollBar {
-            parent: contentScroll
-            x: contentScroll.mirrored ? 0 : contentScroll.width - width
-            y: contentScroll.topPadding
-            height: contentScroll.availableHeight
-            policy: ScrollBar.AsNeeded
-        }
 
         ColumnLayout {
             width: contentScroll.availableWidth
@@ -301,6 +284,8 @@ SoftDialog {
                 spacing: 8
 
                 SoftButton {
+                    id: folderButton
+                    highlighted: !dialog.scanBusy && candidateModel.count === 0
                     text: qsTr("选择文件夹")
                     enabled: !dialog.scanBusy
                     onClicked: folderDialog.open()
@@ -312,13 +297,13 @@ SoftDialog {
                     onClicked: exeDialog.open()
                 }
 
-                Text {
+                HintText {
                     Layout.fillWidth: true
                     elide: Text.ElideMiddle
                     color: Theme.textSecondary
                     font.pixelSize: 12
                     text: String(dialog.folderUrl).length > 0
-                        ? dialog.pathFromUrl(dialog.folderUrl)
+                        ? App.localPath(dialog.folderUrl)
                         : qsTr("请选择包含游戏的文件夹，或直接选择 exe")
                 }
             }
@@ -331,7 +316,8 @@ SoftDialog {
                     color: Theme.text
                     font.pixelSize: 12
                     font.bold: true
-                    text: qsTr("候选程序 · %1 个").arg(candidateModel.count)
+                    text: candidateModel.count > 0 ? qsTr("候选程序 · %1 个").arg(candidateModel.count)
+                        : qsTr("选择后将自动识别启动程序")
                 }
 
                 Item { Layout.fillWidth: true }
@@ -363,7 +349,13 @@ SoftDialog {
             ListView {
                 id: candidateList
                 Layout.fillWidth: true
-                Layout.preferredHeight: 170
+                objectName: "exe-candidates"
+                Layout.preferredHeight: Math.min(190, Math.max(0, count * 68 - 6))
+                visible: count > 0
+                activeFocusOnTab: count > 1
+                keyNavigationEnabled: false
+                Keys.onUpPressed: dialog.selectCandidate(Math.max(0, currentIndex - 1))
+                Keys.onDownPressed: dialog.selectCandidate(Math.min(count - 1, currentIndex + 1))
                 clip: true
                 spacing: 6
                 model: ListModel {
@@ -375,14 +367,17 @@ SoftDialog {
                 }
 
                 delegate: Rectangle {
-                    width: ListView.view.width
+                    id: program
+                    required property int index
+                    required property var model
+                    width: ListView.view.width - (candidateList.contentHeight > candidateList.height ? 12 : 0)
                     height: 62
                     radius: 10
-                    color: index === dialog.selectedIndex ? "#FFE8F0" : "#FFFFFF"
-                    border.width: 1
-                    border.color: index === dialog.selectedIndex
-                        ? Theme.accent
-                        : "#1A000000"
+                    readonly property bool selected: index === dialog.selectedIndex
+                    color: selected ? Theme.selectedBg : candidateHover.hovered ? Theme.accentSoft : Theme.panelBg
+                    border.width: selected && candidateList.activeFocus ? 2 : 1
+                    border.color: selected ? Theme.accentStrong : Theme.divider
+                    HoverHandler { id: candidateHover }
 
                     RowLayout {
                         anchors.fill: parent
@@ -410,7 +405,7 @@ SoftDialog {
                                 id: candidateIcon
                                 anchors.fill: parent
                                 anchors.margins: 3
-                                source: model.iconUrl
+                                source: program.model.iconUrl
                                 fillMode: Image.PreserveAspectFit
                                 asynchronous: true
                                 visible: status === Image.Ready
@@ -421,31 +416,31 @@ SoftDialog {
                             Layout.fillWidth: true
                             spacing: 1
 
-                            Text {
+                            HintText {
                                 Layout.fillWidth: true
-                                text: model.fileName
+                                text: program.model.fileName
                                 color: Theme.text
                                 font.pixelSize: 13
                                 font.bold: true
                                 elide: Text.ElideRight
                             }
 
-                            Text {
+                            HintText {
                                 Layout.fillWidth: true
                                 color: Theme.textSecondary
                                 font.pixelSize: 11
                                 elide: Text.ElideRight
-                                text: (model.productName
-                                    ? model.productName + " · "
-                                    : "") + dialog.formatSize(model.sizeBytes)
+                                text: (program.model.productName
+                                    ? program.model.productName + " · "
+                                    : "") + dialog.formatSize(program.model.sizeBytes)
                             }
 
-                            Text {
+                            HintText {
                                 Layout.fillWidth: true
                                 color: Theme.textMuted
                                 font.pixelSize: 10
                                 elide: Text.ElideRight
-                                text: model.reasonsText
+                                text: program.model.reasonsText
                             }
                         }
 
@@ -458,7 +453,7 @@ SoftDialog {
                             Text {
                                 id: scoreLabel
                                 anchors.centerIn: parent
-                                text: qsTr("推荐 %1").arg(model.score)
+                                text: qsTr("推荐 %1").arg(program.model.score)
                                 color: Theme.accentStrong
                                 font.pixelSize: 10
                                 font.bold: true
@@ -467,7 +462,7 @@ SoftDialog {
                     }
 
                     TapHandler {
-                        onTapped: dialog.selectCandidate(index)
+                        onTapped: dialog.selectCandidate(program.index)
                     }
                 }
             }
@@ -480,7 +475,7 @@ SoftDialog {
                     Layout.preferredWidth: 96
                     Layout.preferredHeight: 128
                     radius: 10
-                    color: "#FFFFFF"
+                    color: Theme.panelBg
                     border.width: 1
                     border.color: "#22000000"
 
@@ -557,6 +552,7 @@ SoftDialog {
 
                         SoftRadioButton {
                             id: locateNowRadio
+                            objectName: "locateNow"
                             text: qsTr("现在定位存档")
                             ButtonGroup.group: saveChoiceGroup
                             checked: dialog.saveChoice === "now"
@@ -579,7 +575,14 @@ SoftDialog {
                     ? qsTr("收起高级选项")
                     : qsTr("高级选项（启动参数 / 工作目录）")
                 flat: true
-                onClicked: advancedOptions.visible = !advancedOptions.visible
+                objectName: "add-advanced"
+                onClicked: {
+                    advancedOptions.visible = !advancedOptions.visible
+                    if (advancedOptions.visible) {
+                        argumentsField.forceActiveFocus()
+                        Qt.callLater(contentScroll.reveal, advancedOptions)
+                    }
+                }
             }
 
             ColumnLayout {
@@ -597,6 +600,7 @@ SoftDialog {
 
                 SoftTextField {
                     id: argumentsField
+                    objectName: "add-args"
                     Layout.fillWidth: true
                     placeholderText: qsTr("可选，例如 -window")
                 }
@@ -616,15 +620,6 @@ SoftDialog {
                 }
             }
 
-            Text {
-                Layout.fillWidth: true
-                visible: dialog.errorText.length > 0
-                text: dialog.errorText
-                color: Theme.dangerText
-                font.pixelSize: 12
-                wrapMode: Text.Wrap
-            }
-
             Item {
                 Layout.preferredHeight: 4
             }
@@ -634,9 +629,8 @@ SoftDialog {
     footer: SoftDialogFooter {
         spacing: 10
 
-        Item {
-            Layout.fillWidth: true
-        }
+        DialogNotice { text: dialog.errorText }
+        Item { Layout.fillWidth: true; visible: dialog.errorText.length === 0 }
 
         SoftButton {
             text: qsTr("取消")
@@ -644,9 +638,10 @@ SoftDialog {
         }
 
         SoftButton {
+            objectName: "confirmAddGame"
             text: qsTr("添加")
             highlighted: true
-            enabled: !dialog.scanBusy
+            enabled: !dialog.scanBusy && String(dialog.selectedExeUrl).length > 0
             onClicked: dialog.confirm()
         }
     }

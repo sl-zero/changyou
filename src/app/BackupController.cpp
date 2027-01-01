@@ -4,8 +4,8 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QMetaObject>
-#include <QPointer>
 #include <QStringList>
+#include <QPair>
 #include <QUrl>
 #include <QVariantMap>
 #include <QtConcurrent/QtConcurrentRun>
@@ -28,12 +28,17 @@
 namespace cy {
 namespace {
 
-constexpr int kDefaultBackupRetention = 10;
-
 QString u8(const std::string& text) { return QString::fromStdString(text); }
+
+struct Listing {
+  QVariantList rows;
+  QString notice;
+};
 
 // Report preflight failures separately from partial writes.
 struct RestoreOutcome {
+  Listing listing;
+  QString lookupError;
   bool preOk = false;
   std::string preError;
   std::string preBackupId;
@@ -45,7 +50,24 @@ struct RestoreOutcome {
   std::string rollbackError;
 };
 
-QVariantMap recordToMap(const BackupRecord& record) {
+// Check the selected record again before taking a safety snapshot. Core
+// repeats the check against the actual manifest before writing any file.
+QString targetIssue(const BackupRecord& record, const Game& game) {
+  if (record.sourcePaths.size() != game.savePaths.size()) {
+    return QStringLiteral("存档目录数量不一致（备份 %1 个，当前 %2 个），请先核对属性。")
+        .arg(record.sourcePaths.size()).arg(game.savePaths.size());
+  }
+  for (std::size_t i = 0; i < game.savePaths.size(); ++i) {
+    const auto& source = record.sourcePaths[i];
+    const auto& target = game.savePaths[i].path;
+    if (source != target && path::normalizeForCompare(source) != path::normalizeForCompare(target)) {
+      return QStringLiteral("第 %1 个存档目录与备份不一致，请先核对属性中的路径和顺序。").arg(i + 1);
+    }
+  }
+  return {};
+}
+
+QVariantMap recordToMap(const BackupRecord& record, const Game& game) {
   QStringList sources;
   sources.reserve(static_cast<qsizetype>(record.sourcePaths.size()));
   for (const std::string& source : record.sourcePaths) {
@@ -61,7 +83,41 @@ QVariantMap recordToMap(const BackupRecord& record) {
   entry.insert(QStringLiteral("fileCount"), record.fileCount);
   entry.insert(QStringLiteral("zipPath"), u8(record.zipPath));
   entry.insert(QStringLiteral("sourcePaths"), sources);
+  entry.insert(QStringLiteral("targetIssue"), targetIssue(record, game));
   return entry;
+}
+
+// Called only on a worker. Keep the actual survivors if only some archives
+// can be removed, and never apply retention to an incomplete listing.
+Listing readListing(const BackupService& service, const Game& game, int limit = 0) {
+  Listing result;
+  const auto started = std::chrono::steady_clock::now();
+  const auto records = service.listBackups(game.id);
+  if (!records.ok) {
+    Logger::warn("Listing backups failed: " + records.error);
+    result.notice = QStringLiteral("读取备份列表失败，请检查备份文件夹后刷新。");
+    return result;
+  }
+  result.rows.reserve(static_cast<qsizetype>(records.value.size()));
+  for (std::size_t i = 0; i < records.value.size(); ++i) {
+    const auto& record = records.value[i];
+    if (limit > 0 && i >= static_cast<std::size_t>(limit)) {
+      std::error_code ec;
+      std::filesystem::remove(path::fromUtf8(record.zipPath), ec);
+      if (!ec) {
+        Logger::info("Removed old backup " + record.id);
+        continue;
+      }
+      Logger::warn("Cannot remove old backup " + record.id + ": " + ec.message());
+      result.notice = QStringLiteral("部分旧备份无法删除，已保留在列表中。请检查文件是否被占用。");
+    }
+    result.rows.append(recordToMap(record, game));
+  }
+  const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now() - started).count();
+  Logger::info("Backup list for " + game.id + ": listed=" + std::to_string(records.value.size()) +
+               ", shown=" + std::to_string(result.rows.size()) + ", ms=" + std::to_string(ms));
+  return result;
 }
 
 }  // namespace
@@ -76,6 +132,7 @@ BackupController::BackupController(AppController* app, QObject* parent)
     if (!app_->autoBackup() || app_->gameCopy(id).savePaths.empty()) return;
     app_->lockSaves(id);
     pending_.enqueue(id);
+    if (loading_ && pending_.size() == 1) emit busyChanged();
     drainQueue();
   });
 }
@@ -88,7 +145,44 @@ void BackupController::refresh(const QString& gameId) {
     fail(QStringLiteral("正在处理存档，请稍后再打开。"));
     return;
   }
-  reload(gameId, false);
+  ++listingRevision_;
+  const bool start = !loading_;
+  loading_ = true;
+  publish(gameId, {}, {});
+  if (start) {
+    emit loadingChanged();
+    startListing();
+  }
+}
+
+void BackupController::startListing() {
+  const auto revision = listingRevision_;
+  const auto id = gameId_;
+  const auto game = app_ ? app_->gameCopy(id) : Game{};
+  (void)QtConcurrent::run([service = service_, game] {
+    return game.id.empty() ? Listing{} : readListing(service, game);
+  }).then(this, [this, revision, id](const Listing& result) {
+    if (revision != listingRevision_) {
+      startListing();
+      return;
+    }
+    publish(id, result.rows, result.notice);
+    // A listener can request another game as the rows change.
+    if (revision != listingRevision_) {
+      startListing();
+      return;
+    }
+    loading_ = false;
+    emit loadingChanged();
+    drainQueue();
+  });
+}
+
+void BackupController::publish(const QString& id, const QVariantList& rows, const QString& notice) {
+  gameId_ = id;
+  backups_ = rows;
+  listNotice_ = notice;
+  emit backupsChanged();
 }
 
 void BackupController::deleteBackup(const QString& gameId,
@@ -101,29 +195,29 @@ void BackupController::deleteBackup(const QString& gameId,
     fail(QStringLiteral("找不到该备份，可能已被删除。"));
     return;
   }
-  if (busy()) {
+  if (busy() || loading_) {
     fail(QStringLiteral("正在处理上一个备份操作，请稍候。"));
     return;
   }
-  // gameId becomes a directory component; only single safe components are
-  // accepted (UUIDs in practice).
-  if (gameId.contains(QLatin1Char('/')) || gameId.contains(QLatin1Char('\\')) ||
-      gameId.contains(QStringLiteral(".."))) {
-    fail(QStringLiteral("无效的游戏 ID。"));
+  const auto game = app_->gameCopy(gameId);
+  if (game.id.empty()) {
+    fail(QStringLiteral("找不到该游戏。"));
     return;
   }
-
-  const VoidResult deleted = service_.deleteBackup(
-      gameId.toUtf8().toStdString(), backupId.toUtf8().toStdString());
-  if (!deleted.ok) {
-    fail(QStringLiteral("删除备份失败：%1").arg(u8(deleted.error)));
-    return;
-  }
-
-  reload(gameId, false);
-  Logger::info("Deleted backup " + backupId.toUtf8().toStdString() +
-               " for " + gameId.toUtf8().toStdString());
-  emit backupDeleted(backupId);
+  beginOperation(gameId);
+  (void)QtConcurrent::run([service = service_, game, backupId]() mutable {
+    const auto deleted = service.deleteBackup(game.id, backupId.toStdString());
+    return qMakePair(deleted, readListing(service, game));
+  }).then(this, [this, gameId, backupId](const QPair<VoidResult, Listing>& result) {
+    publish(gameId, result.second.rows, result.second.notice);
+    finishOperation(gameId);
+    if (!result.first.ok) {
+      fail(QStringLiteral("删除备份失败：%1").arg(u8(result.first.error)));
+      return;
+    }
+    Logger::info("Deleted backup " + backupId.toStdString() + " for " + gameId.toStdString());
+    emit backupDeleted(backupId);
+  });
 }
 
 void BackupController::openBackupFolder(const QString& gameId) {
@@ -151,60 +245,6 @@ void BackupController::openBackupFolder(const QString& gameId) {
   Logger::info("Opened backup folder for " + gameId.toUtf8().toStdString());
 }
 
-void BackupController::reload(const QString& gameId, bool trimOldBackups) {
-  gameId_ = gameId;
-  backups_.clear();
-
-  const auto started = std::chrono::steady_clock::now();
-  std::size_t listedCount = 0;
-  std::size_t shownCount = 0;
-
-  if (!gameId.isEmpty()) {
-    const Result<std::vector<BackupRecord>> listed =
-        service_.listBackups(gameId.toUtf8().toStdString());
-    if (listed.ok) {
-      listedCount = listed.value.size();
-      const int retention =
-          app_ != nullptr ? app_->backupRetention() : kDefaultBackupRetention;
-      // 0 = unlimited; never trim and show every archive.
-      bool keepAll = !trimOldBackups || retention <= 0;
-      if (trimOldBackups && retention > 0) {
-        keepAll = !applyRetention(listed.value, retention);
-      }
-      // When a removal failed, show the extra archive instead of hiding it;
-      // the next refresh will retry the trim.
-      const std::size_t visible =
-          keepAll ? listedCount
-                  : std::min(listedCount, static_cast<std::size_t>(retention));
-      backups_.reserve(static_cast<qsizetype>(visible));
-      for (std::size_t i = 0; i < visible; ++i) {
-        backups_.append(recordToMap(listed.value[i]));
-      }
-      shownCount = visible;
-    } else {
-      // A missing backup folder already comes back as an empty list; this
-      // branch means the directory is unreadable. Keep the UI empty and log
-      // the technical reason instead of showing an error.
-      qWarning() << "Listing backups failed:" << u8(listed.error);
-      Logger::warn("Listing backups failed for " + gameId.toUtf8().toStdString() +
-                   ": " + listed.error);
-    }
-  }
-
-  const long long elapsedMs =
-      std::chrono::duration_cast<std::chrono::milliseconds>(
-          std::chrono::steady_clock::now() - started)
-          .count();
-  if (!gameId.isEmpty()) {
-    Logger::info("Backup list for " + gameId.toUtf8().toStdString() +
-                 ": listed=" + std::to_string(listedCount) +
-                 ", shown=" + std::to_string(shownCount) +
-                 ", ms=" + std::to_string(elapsedMs));
-  }
-
-  emit backupsChanged();
-}
-
 void BackupController::createBackup(const QString& gameId) {
   startBackup(gameId, false);
 }
@@ -219,7 +259,7 @@ void BackupController::startBackup(const QString& gameId, bool automatic) {
     fail(QStringLiteral("找不到该游戏。"));
     return;
   }
-  if (!automatic && busy()) {
+  if (!automatic && (busy() || loading_)) {
     fail(QStringLiteral("正在处理上一个备份操作，请稍候。"));
     return;
   }
@@ -242,47 +282,28 @@ void BackupController::startBackup(const QString& gameId, bool automatic) {
   }
 
   beginOperation(gameId);
-  QPointer<BackupController> self(this);
-  // Capture a copy: the worker must not touch the controller's members, and
-  // the copy stays valid even if the controller is destroyed.
-  BackupService service = service_;
-  (void)QtConcurrent::run(
-      [self, service = std::move(service), game, gameId, automatic]() mutable {
-        Result<BackupRecord> created =
-            service.createBackup(game, time::nowIso8601(), automatic);
-        if (self.isNull()) return;
-        QMetaObject::invokeMethod(
-            self.data(),
-            [self, game, gameId, automatic,
-             created = std::move(created)]() mutable {
-              BackupController* controller = self.data();
-              if (controller == nullptr) return;
-              controller->finishOperation(gameId);
-
-              if (!created.ok) {
-                controller->fail(
-                    QStringLiteral("备份失败：%1").arg(u8(created.error)));
-                return;
-              }
-
-              if (automatic && created.value.id.empty()) return;
-              if (automatic && controller->gameId_ != gameId) {
-                const auto records = controller->service_.listBackups(game.id);
-                const int limit = controller->app_->backupRetention();
-                if (records.ok && limit > 0) controller->applyRetention(records.value, limit);
-              } else {
-                controller->reload(gameId, true);
-              }
-              if (automatic) {
-                emit controller->automaticBackupCreated(u8(game.name));
-                return;
-              }
-              Logger::info("Created backup " + created.value.id + " for " +
-                           game.id);
-              emit controller->backupCreated(u8(created.value.id));
-            },
-            Qt::QueuedConnection);
-      });
+  const int limit = app_->backupRetention();
+  (void)QtConcurrent::run([service = service_, game, automatic, limit]() mutable {
+    const auto created = service.createBackup(game, time::nowIso8601(), automatic);
+    Listing listing;
+    if (created.ok && !created.value.id.empty()) listing = readListing(service, game, limit);
+    return qMakePair(created, listing);
+  }).then(this, [this, game, gameId, automatic](const QPair<Result<BackupRecord>, Listing>& result) {
+    const auto& created = result.first;
+    if (!created.ok || created.value.id.empty()) {
+      finishOperation(gameId);
+      if (!created.ok) fail(QStringLiteral("备份失败：%1").arg(u8(created.error)));
+      return;
+    }
+    if (!automatic || gameId_ == gameId) publish(gameId, result.second.rows, result.second.notice);
+    finishOperation(gameId);
+    if (automatic) {
+      emit automaticBackupCreated(u8(game.name));
+    } else {
+      Logger::info("Created backup " + created.value.id + " for " + game.id);
+      emit backupCreated(u8(created.value.id));
+    }
+  });
 }
 
 void BackupController::restore(const QString& gameId,
@@ -295,7 +316,7 @@ void BackupController::restore(const QString& gameId,
     fail(QStringLiteral("找不到该备份，可能已被删除。"));
     return;
   }
-  if (busy()) {
+  if (busy() || loading_) {
     fail(QStringLiteral("正在处理上一个备份操作，请稍候。"));
     return;
   }
@@ -314,46 +335,25 @@ void BackupController::restore(const QString& gameId,
     return;
   }
 
-  // Resolve the archive on the GUI thread (a small directory listing), then
-  // move the actual pre-restore backup and file copy to a worker.
-  const Result<std::vector<BackupRecord>> listed =
-      service_.listBackups(gameId.toUtf8().toStdString());
-  if (!listed.ok) {
-    fail(QStringLiteral("读取备份列表失败：%1").arg(u8(listed.error)));
-    return;
-  }
-
-  const BackupRecord* record = nullptr;
-  for (const BackupRecord& candidate : listed.value) {
-    if (u8(candidate.id) == backupId) {
-      record = &candidate;
-      break;
-    }
-  }
-  if (record == nullptr) {
-    fail(QStringLiteral("找不到该备份，可能已被删除。"));
-    return;
-  }
-
-  // restoreBackup maps saves/<i>/ onto targets[i], so a changed path count
-  // would silently write into the wrong folders. Refuse and let the user fix
-  // the paths in properties first.
-  if (record->sourcePaths.size() != game.savePaths.size()) {
-    fail(QStringLiteral(
-             "当前存档路径数量与备份不一致（备份 %1 个，当前 %2 个），"
-             "请先在属性中核对存档路径。")
-             .arg(static_cast<int>(record->sourcePaths.size()))
-             .arg(static_cast<int>(game.savePaths.size())));
-    return;
-  }
-
-  const BackupRecord selected = *record;
   beginOperation(gameId);
-  QPointer<BackupController> self(this);
-  BackupService service = service_;
+  const int limit = app_->backupRetention();
   (void)QtConcurrent::run(
-      [self, service = std::move(service), game, selected, gameId, backupId]() mutable {
+      [service = service_, game, backupId, limit]() mutable {
         RestoreOutcome outcome;
+        const auto records = service.listBackups(game.id);
+        if (!records.ok) {
+          outcome.lookupError = QStringLiteral("读取备份列表失败：%1").arg(u8(records.error));
+          return outcome;
+        }
+        const auto selected = std::find_if(records.value.begin(), records.value.end(),
+            [&backupId](const BackupRecord& record) { return u8(record.id) == backupId; });
+        if (selected == records.value.end()) {
+          outcome.lookupError = QStringLiteral("找不到该备份，可能已被删除。请刷新后重试。");
+          return outcome;
+        }
+        outcome.lookupError = targetIssue(*selected, game);
+        if (!outcome.lookupError.isEmpty()) return outcome;
+
         // Snapshot the current saves before overwriting anything. If this
         // fails the restore is aborted so the user always keeps a way back.
         Result<BackupRecord> preRestore =
@@ -364,7 +364,7 @@ void BackupController::restore(const QString& gameId,
           outcome.preOk = true;
           outcome.preBackupId = preRestore.value.id;
           const VoidResult restored =
-              service.restoreBackup(selected, game.savePaths, &outcome.writeStarted);
+              service.restoreBackup(*selected, game.savePaths, &outcome.writeStarted);
           outcome.restoreOk = restored.ok;
           outcome.restoreError = restored.error;
           if (!restored.ok && outcome.writeStarted) {
@@ -378,62 +378,55 @@ void BackupController::restore(const QString& gameId,
           }
         }
 
-        if (self.isNull()) return;
-        QMetaObject::invokeMethod(
-            self.data(),
-            [self, game, gameId, backupId,
-             outcome = std::move(outcome)]() mutable {
-              BackupController* controller = self.data();
-              if (controller == nullptr) return;
-              controller->finishOperation(gameId);
+        if (outcome.preOk) {
+          outcome.listing = readListing(service, game, outcome.restoreOk ? limit : 0);
+        }
+        return outcome;
+      }).then(this, [this, game, gameId, backupId](const RestoreOutcome& outcome) {
+    // Publish the safety copy and finish retention before signalling idle.
+    if (outcome.preOk) publish(gameId, outcome.listing.rows, outcome.listing.notice);
+    finishOperation(gameId);
+    if (!outcome.lookupError.isEmpty()) {
+      fail(outcome.lookupError);
+      return;
+    }
+    if (!outcome.preOk) {
+      fail(
+          QStringLiteral("创建还原前备份失败，已取消还原：%1")
+              .arg(u8(outcome.preError)));
+      return;
+    }
+    if (!outcome.restoreOk) {
+      if (!outcome.writeStarted) {
+        fail(QStringLiteral("还原已停止，未改动存档：%1").arg(u8(outcome.restoreError)));
+        return;
+      }
+      if (outcome.rollbackOk) {
+        Logger::warn("Restore failed for " + game.id +
+                     "; rolled back with pre-restore backup " +
+                     outcome.preBackupId + ": " +
+                     outcome.restoreError);
+        fail(
+            QStringLiteral("还原失败，已尝试回滚到还原前备份：%1")
+                .arg(u8(outcome.restoreError)));
+      } else {
+        Logger::warn("Restore failed for " + game.id +
+                     "; rollback failed: " +
+                     outcome.rollbackError + " (restore error: " +
+                     outcome.restoreError + ")");
+        fail(
+            QStringLiteral("还原失败，回滚失败：%1；%2")
+                .arg(u8(outcome.restoreError),
+                     u8(outcome.rollbackError)));
+      }
+      return;
+    }
 
-              if (!outcome.preOk) {
-                controller->fail(
-                    QStringLiteral("创建还原前备份失败，已取消还原：%1")
-                        .arg(u8(outcome.preError)));
-                return;
-              }
-              if (!outcome.restoreOk) {
-                // The pre-restore archive is the newest record; reloading also
-                // surfaces it so the user can recover even if rollback failed.
-                controller->reload(gameId, false);
-                if (!outcome.writeStarted) {
-                  controller->fail(QStringLiteral("还原已停止，未改动存档：%1").arg(u8(outcome.restoreError)));
-                  return;
-                }
-                if (outcome.rollbackOk) {
-                  Logger::warn("Restore failed for " + game.id +
-                               "; rolled back with pre-restore backup " +
-                               outcome.preBackupId + ": " +
-                               outcome.restoreError);
-                  controller->fail(
-                      QStringLiteral("还原失败，已尝试回滚到还原前备份：%1")
-                          .arg(u8(outcome.restoreError)));
-                } else {
-                  Logger::warn("Restore failed for " + game.id +
-                               "; rollback failed: " +
-                               outcome.rollbackError + " (restore error: " +
-                               outcome.restoreError + ")");
-                  controller->fail(
-                      QStringLiteral("还原失败，回滚失败：%1；%2")
-                          .arg(u8(outcome.restoreError),
-                               u8(outcome.rollbackError)));
-                }
-                return;
-              }
-
-              // Retention runs after the restore. The pre-restore archive is
-              // the newest record, so trimming to 10 can never delete the
-              // just-created safety copy.
-              controller->reload(gameId, true);
-              Logger::info("Restored backup " +
-                           backupId.toUtf8().toStdString() + " for " +
-                           game.id + " (pre-restore backup " +
-                           outcome.preBackupId + ")");
-              emit controller->restoreFinished(backupId);
-            },
-            Qt::QueuedConnection);
-      });
+    Logger::info("Restored backup " + backupId.toUtf8().toStdString() +
+                 " for " + game.id + " (pre-restore backup " +
+                 outcome.preBackupId + ")");
+    emit restoreFinished(backupId);
+  });
 }
 
 bool BackupController::isRunning(const QString& gameId) const {
@@ -455,7 +448,9 @@ void BackupController::beginOperation(const QString& id) {
 }
 
 void BackupController::finishOperation(const QString& id) {
-  app_->unlockSaves(id);
+  // A game may finish while its old archive is being deleted. Keep the
+  // save lock until that game's queued automatic backup has also finished.
+  if (!pending_.contains(id)) app_->unlockSaves(id);
   busy_ = false;
   if (!pending_.isEmpty()) {
     QMetaObject::invokeMethod(this, &BackupController::drainQueue, Qt::QueuedConnection);
@@ -465,32 +460,9 @@ void BackupController::finishOperation(const QString& id) {
 }
 
 void BackupController::drainQueue() {
-  if (busy_ || pending_.isEmpty()) return;
+  if (busy_ || loading_ || pending_.isEmpty()) return;
   const auto id = pending_.dequeue();
   startBackup(id, true);
-}
-
-bool BackupController::applyRetention(
-    const std::vector<BackupRecord>& records, int limit) {
-  bool allRemoved = true;
-  if (limit <= 0) return true;  // unlimited
-  // listBackups returns newest first; keep the newest `limit` zips only.
-  for (std::size_t i = static_cast<std::size_t>(limit); i < records.size();
-       ++i) {
-    const BackupRecord& record = records[i];
-    std::error_code ec;
-    std::filesystem::remove(path::fromUtf8(record.zipPath), ec);
-    if (ec) {
-      allRemoved = false;
-      qWarning() << "Removing old backup failed:" << u8(record.zipPath)
-                 << QString::fromStdString(ec.message());
-      Logger::warn("Removing old backup failed: " + record.zipPath + ": " +
-                   ec.message());
-    } else {
-      Logger::info("Removed old backup " + record.id);
-    }
-  }
-  return allRemoved;
 }
 
 }  // namespace cy

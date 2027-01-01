@@ -22,7 +22,7 @@ TextField {
     background: Rectangle {
         radius: Theme.radiusButton
         color: Theme.surfaceStrong
-        border.width: 1
-        border.color: control.activeFocus ? Theme.accent : Theme.divider
+        border.width: control.activeFocus ? 2 : 1
+        border.color: control.activeFocus ? Theme.accentStrong : Theme.divider
     }
 }

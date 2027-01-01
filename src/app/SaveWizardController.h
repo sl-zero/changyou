@@ -5,9 +5,9 @@
 #include <QVariantList>
 #include <QVariantMap>
 
-#include <atomic>
 #include <cstdint>
 #include <memory>
+#include <stop_token>
 #include <string>
 #include <vector>
 
@@ -23,8 +23,8 @@ class AppController;
 //
 // The state machine is idle -> capturing -> ready -> waiting -> analyzing ->
 // results -> saved, with error as the failure branch. All filesystem work runs
-// on detached std::threads; every property change and library mutation happens
-// on the object's own (main) thread through queued calls. Closing or losing the
+// in QtConcurrent workers; every property change and library mutation happens
+// on the object's own (main) thread through bound continuations. Losing the
 // watcher never terminates the game because the launch handle's job object is
 // created without kill-on-close.
 class SaveWizardController : public QObject {
@@ -34,7 +34,9 @@ class SaveWizardController : public QObject {
   Q_PROPERTY(QVariantList candidates READ candidates NOTIFY candidatesChanged)
 
  public:
-  explicit SaveWizardController(AppController* app, QObject* parent = nullptr);
+  enum class ScanScope { AllRoots, GameFoldersOnly };
+  explicit SaveWizardController(AppController* app, QObject* parent = nullptr,
+                                ScanScope scope = ScanScope::AllRoots);
   ~SaveWizardController() override;
 
   QString state() const;
@@ -47,7 +49,8 @@ class SaveWizardController : public QObject {
   Q_INVOKABLE void cancel();
   // The first path becomes the primary save location. Accepts plain path
   // strings or maps with "path" / "primary" keys.
-  Q_INVOKABLE void saveSelection(const QVariantList& selectedPaths);
+  Q_INVOKABLE void saveSelection(const QVariantList& selectedPaths,
+                                 bool manual = false);
 
  signals:
   void stateChanged();
@@ -63,18 +66,18 @@ class SaveWizardController : public QObject {
       const std::vector<SaveCandidate>& candidates);
 
   AppController* app_ = nullptr;
+  const ScanScope scope_;
   QString state_ = QStringLiteral("idle");
   QString gameId_;
   QVariantList candidates_;
+  std::stop_source scanStop_;
   SnapshotOptions options_;
   uint64_t startFileTime_ = 0;
+  bool externalObservation_ = false;
   std::string gameName_;
   std::shared_ptr<SaveSnapshot> snapshot_;
 
-  // Incremented whenever a new session or cancellation invalidates pending
-  // background callbacks. cancelled_ lets the watcher thread skip analysis
-  // after the user cancelled; it never touches or kills the game itself.
-  std::atomic<bool> cancelled_{false};
+  // Only GUI-thread continuations consult this value.
   int generation_ = 0;
 };
 

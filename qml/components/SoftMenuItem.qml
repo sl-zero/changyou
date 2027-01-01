@@ -6,13 +6,14 @@ import ChangYou
 MenuItem {
     id: control
 
+    hoverEnabled: true
     implicitHeight: 34
     font.family: Theme.fontFamily
     font.pixelSize: Theme.fontCaption
 
-    contentItem: Text {
+    contentItem: HintText {
         leftPadding: 14
-        rightPadding: 14
+        rightPadding: control.subMenu ? 26 : 14
         text: control.text
         color: control.enabled ? Theme.text : Theme.textMuted
         font: control.font

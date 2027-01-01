@@ -23,6 +23,7 @@ Item {
         anchors.fill: parent
         sourceSize.width: root.sourceWidth
         sourceSize.height: root.sourceHeight
+        retainWhileLoading: true
         visible: false
     }
 

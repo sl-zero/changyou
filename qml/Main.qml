@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -9,8 +11,11 @@ Window {
 
     width: Theme.windowDefaultWidth
     height: Theme.windowDefaultHeight
-    minimumWidth: Theme.windowMinWidth
-    minimumHeight: Theme.windowMinHeight
+    // Keep the normal minimum on larger monitors. On scaled displays the
+    // usable work area may be shorter than 680 logical pixels.
+    property rect workArea: Qt.rect(0, 0, Theme.windowDefaultWidth, Theme.windowDefaultHeight)
+    minimumWidth: Math.min(Theme.windowMinWidth, Math.max(900, workArea.width))
+    minimumHeight: Math.min(Theme.windowMinHeight, Math.max(540, workArea.height))
     visible: true
     title: qsTr("畅游")
     flags: Qt.Window | Qt.FramelessWindowHint
@@ -43,35 +48,22 @@ Window {
 
     function applySavedGeometry() {
         const geometry = App.windowGeometry
-        if (!geometry || geometry.width === undefined) return
-        let width = Math.max(Theme.windowMinWidth, Number(geometry.width) || 0)
-        let height = Math.max(Theme.windowMinHeight, Number(geometry.height) || 0)
-        let x = Number(geometry.x) || 0
-        let y = Number(geometry.y) || 0
+        const area = App.workAreaAt(Number(geometry.x) || 0, Number(geometry.y) || 0)
+        if (area.width > 0 && area.height > 0) fitWindow(geometry, area)
+    }
 
-        // Prefer the screen that contains the saved top-left; fall back to the
-        // primary screen so a monitor change cannot strand the window offscreen.
-        let target = null
-        const screens = Qt.application.screens
-        for (let i = 0; i < screens.length; ++i) {
-            const area = screens[i].availableGeometry
-            if (x >= area.x && x < area.x + area.width
-                    && y >= area.y && y < area.y + area.height) {
-                target = screens[i]
-                break
-            }
-        }
-        if (!target) target = Qt.application.primaryScreen
-        if (target) {
-            const area = target.availableGeometry
-            width = Math.min(width, area.width)
-            height = Math.min(height, area.height)
-            if (x + width > area.x + area.width) x = area.x + area.width - width
-            if (y + height > area.y + area.height) y = area.y + area.height - height
-            x = Math.max(area.x, x)
-            y = Math.max(area.y, y)
-        }
-
+    function fitWindow(geometry, area) {
+        root.workArea = area
+        const width = Math.max(root.minimumWidth, Math.min(area.width,
+            Number(geometry.width) || Theme.windowDefaultWidth))
+        const height = Math.max(root.minimumHeight, Math.min(area.height,
+            Number(geometry.height) || Theme.windowDefaultHeight))
+        const onScreen = geometry.x >= area.x && geometry.x < area.x + area.width
+            && geometry.y >= area.y && geometry.y < area.y + area.height
+        const x = Math.max(area.x, onScreen ? Math.min(geometry.x, area.x + area.width - width)
+                                            : area.x + Math.floor((area.width - width) / 2))
+        const y = Math.max(area.y, onScreen ? Math.min(geometry.y, area.y + area.height - height)
+                                            : area.y + Math.floor((area.height - height) / 2))
         root.width = width
         root.height = height
         root.x = x
@@ -112,10 +104,10 @@ Window {
 
     // Input inside these overlays belongs to them; the library shortcuts stay
     // out of the way until they close.
-    readonly property bool modalOpen: addDialog.opened
-        || propertiesDialog.opened || settingsDialog.opened
-        || saveWizardDialog.opened || backupDialog.opened || removeDialog.opened
-        || contextMenu.opened || quitConfirmDialog.opened
+    readonly property bool modalOpen: addDialog.visible
+        || propertiesDialog.visible || settingsDialog.visible
+        || saveWizardDialog.visible || backupDialog.visible || removeDialog.visible
+        || contextMenu.visible || sortCombo.popup.visible || quitConfirmDialog.visible
 
     function toggleMaximize() {
         if (root.visibility === Window.Maximized) {
@@ -143,7 +135,7 @@ Window {
     }
 
     function requestQuit() {
-        if (saveWorkPending()) return
+        if (saveWorkPending() || propertiesDialog.guardQuit()) return
         root.persistNormalGeometry()
         if (App.runningGameCount > 0) {
             // The tray can invoke this while the window is hidden; bring the
@@ -153,7 +145,7 @@ Window {
             return
         }
         root.quitting = true
-        if (tray) tray.visible = false
+        root.trayActive = false
         Qt.quit()
     }
 
@@ -161,7 +153,10 @@ Window {
     // With a game running, keep the process (and its session timer) alive in
     // the tray so the playtime is not silently lost.
     onClosing: (close) => {
-        if (saveWorkPending()) { close.accepted = false; return }
+        if (saveWorkPending() || (!root.quitting && !App.runningGameCount && propertiesDialog.guardQuit())) {
+            close.accepted = false
+            return
+        }
         // Save the normal rectangle before a potential hide-to-tray so the
         // next start restores the user's actual window, not a maximized size.
         root.captureNormalGeometry()
@@ -186,6 +181,7 @@ Window {
 
     Component.onCompleted: {
         Theme.reducedMotion = App.reducedMotion
+        Theme.transitionsEnabled = true
         root.applySavedGeometry()
         root.geometryReady = true
     }
@@ -233,13 +229,11 @@ Window {
         }
 
         background: Rectangle {
-            color: control.hovered || control.down
-                ? control.hoverBackground
-                : "transparent"
-            radius: 0
+            color: control.hoverBackground
+            opacity: control.hovered || control.down ? 1 : 0
 
-            Behavior on color {
-                ColorAnimation {
+            Behavior on opacity {
+                NumberAnimation {
                     duration: Theme.hoverMs
                     easing.type: Easing.OutCubic
                 }
@@ -387,12 +381,15 @@ Window {
 
                     // Aim for 52% of the content height, but compress the hero
                     // first so the library keeps a usable viewport at the
-                    // 1080x680 minimum size. Never go below heroMinHeight.
+                    // typical minimum size. Reserve enough space for empty
+                    // states and scrollable cards on smaller work areas.
+                    readonly property int minHeroHeight: Math.min(Theme.heroMinHeight,
+                        Math.max(230, height - 260))
                     readonly property int heroHeight: {
                         const libraryReserve = Theme.libraryMinHeight + 20
                         const preferred = Math.round(
                             height * Theme.heroRatioPercent / 100)
-                        return Math.max(Theme.heroMinHeight,
+                        return Math.max(minHeroHeight,
                             Math.min(preferred, height - libraryReserve))
                     }
 
@@ -410,7 +407,7 @@ Window {
                             id: heroPanel
                             Layout.fillWidth: true
                             Layout.preferredHeight: workspace.heroHeight
-                            Layout.minimumHeight: Theme.heroMinHeight
+                            Layout.minimumHeight: workspace.minHeroHeight
                             gameCount: App.totalGameCount
                             favoriteCount: App.favoriteCount
                             onMoreRequested: (x, y) => root.openGameContextMenu(App.heroGameId, x, y)
@@ -523,6 +520,7 @@ Window {
 
                                 LibraryGrid {
                                     id: grid
+                                    contextGameId: contextMenu.visible ? contextMenu.gameId : ""
                                     Layout.fillWidth: true
                                     Layout.fillHeight: true
                                     onAddGameRequested: addDialog.openEmpty()
@@ -818,6 +816,7 @@ Window {
 
     PropertiesDialog {
         id: propertiesDialog
+        onQuitRequested: root.requestQuit()
         // Close the editor before the wizard takes over; save paths it writes
         // are persisted immediately by SaveWizard/App.setSavePaths.
         onLocateSaveRequested: (gameId) => {
@@ -826,10 +825,6 @@ Window {
         }
         // Backup/restore are separate modal flows; do not stack two dialogs.
         onBackupRequested: (gameId) => {
-            propertiesDialog.close()
-            backupDialog.openFor(gameId)
-        }
-        onRestoreRequested: (gameId) => {
             propertiesDialog.close()
             backupDialog.openFor(gameId)
         }
@@ -858,15 +853,15 @@ Window {
         }
 
         function onBackupCreated(backupId) {
-            toast.show(qsTr("存档备份完成"))
+            if (!backupDialog.visible) toast.show(qsTr("存档备份完成"))
         }
 
         function onRestoreFinished(backupId) {
-            toast.show(qsTr("存档还原完成"))
+            if (!backupDialog.visible) toast.show(qsTr("存档还原完成"))
         }
 
         function onFailed(message) {
-            toast.showError(message)
+            if (!backupDialog.visible) toast.showError(message)
         }
     }
 
@@ -874,65 +869,8 @@ Window {
         id: settingsDialog
     }
 
-    // Entry-only removal confirmation opened from the context menu.
-    SoftDialog {
+    RemoveGameDialog {
         id: removeDialog
-
-        width: 440
-        title: qsTr("从库中移除")
-
-        property string gameId: ""
-        property string gameName: ""
-
-        function openFor(id) {
-            gameId = id
-            const details = App.gameDetails(id)
-            gameName = details.name ? details.name : ""
-            open()
-        }
-
-        contentItem: ColumnLayout {
-            spacing: 8
-
-            Text {
-                Layout.fillWidth: true
-                text: qsTr("确定要从游戏库中移除「%1」吗？").arg(removeDialog.gameName)
-                color: Theme.text
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontBody
-                wrapMode: Text.Wrap
-            }
-
-            Text {
-                Layout.fillWidth: true
-                text: qsTr("只会移除游戏库中的条目，不会删除本地游戏文件。")
-                color: Theme.textSecondary
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontCaption
-                wrapMode: Text.Wrap
-            }
-        }
-
-        footer: SoftDialogFooter {
-            spacing: 10
-
-            Item { Layout.fillWidth: true }
-
-            SoftButton {
-                text: qsTr("取消")
-                onClicked: removeDialog.close()
-            }
-
-            SoftButton {
-                text: qsTr("从库中移除")
-                highlighted: true
-                onClicked: {
-                    const id = removeDialog.gameId
-                    removeDialog.close()
-                    App.removeGame(id)
-                }
-            }
-        }
     }
 
     // Quitting is the only path that can drop an in-flight session, so it is
@@ -966,12 +904,13 @@ Window {
 
             SoftButton {
                 text: qsTr("仍然退出")
+                destructive: true
                 highlighted: true
                 onClicked: {
                     quitConfirmDialog.close()
                     if (root.saveWorkPending()) return
                     root.quitting = true
-                    if (tray) tray.visible = false
+                    root.trayActive = false
                     Qt.quit()
                 }
             }
@@ -1017,22 +956,25 @@ Window {
             if (App.searchText.length > 0) {
                 App.setSearchText("")
             } else {
+                grid.cancelPreview()
                 App.clearPin()
             }
         }
     }
 
     Shortcut {
-        sequences: ["Return", "Enter"]
-        enabled: !root.modalOpen && App.pinnedGameId.length > 0
-            && !searchField.activeFocus && !sortCombo.activeFocus
-        onActivated: App.launchGame(App.pinnedGameId)
+        sequences: ["Return", "Enter", "Space"]
+        autoRepeat: false
+        enabled: root.gridNavigationEnabled && grid.keyboardTarget.length > 0
+            && !(root.activeFocusItem instanceof AbstractButton)
+        onActivated: grid.launchSelection()
     }
 
-    // Shift+F10 opens the context menu for the game currently in the hero.
+    // Leave native text-editing menus available while typing in search.
     Shortcut {
-        sequence: "Shift+F10"
-        enabled: !root.modalOpen && App.heroGameId.length > 0
+        sequences: ["Shift+F10", "Menu"]
+        autoRepeat: false
+        enabled: root.gridNavigationEnabled && App.heroGameId.length > 0
         onActivated: {
             const scene = heroPanel.mapToItem(null,
                 heroPanel.width / 2, heroPanel.height / 2)
@@ -1091,12 +1033,15 @@ Window {
         }
 
         function onErrorOccurred(message) {
-            toast.showError(message)
+            if (!propertiesDialog.visible && !addDialog.visible) toast.showError(message)
         }
 
         function onSavePathMissing(id, path) {
-            // No intermediate confirmation: a missing or never-configured
-            // save folder goes straight to the locator wizard.
+            if (propertiesDialog.visible && propertiesDialog.gameId === id) {
+                propertiesDialog.requestAction("locate")
+                return
+            }
+            if (backupDialog.visible) backupDialog.close()
             saveWizardDialog.openFor(id)
         }
     }

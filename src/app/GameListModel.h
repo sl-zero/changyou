@@ -45,6 +45,8 @@ class GameListModel : public QAbstractListModel {
   QHash<int, QByteArray> roleNames() const override;
 
   void setGames(const std::vector<Game>& games);
+  // Shared by the grid and the hero. An explicit reload invalidates all sizes.
+  QSize imageSize(const std::string& relativePath) const;
   void setRunning(const QString& id, bool running);
   // Updates the stored game and its visible row. The row is inserted,
   // removed or refreshed when the edit changes whether/where it matches the
@@ -68,25 +70,29 @@ class GameListModel : public QAbstractListModel {
   int runningCount() const { return static_cast<int>(running_.size()); }
 
  private:
-  bool matchesFilter(const Game& game) const;
+  struct Row {
+    explicit Row(const Game& source);
+    Game game;
+    QString name;
+    QString sortName;
+  };
+  bool matchesFilter(const Row& row) const;
   bool lessThan(int leftSource, int rightSource) const;
   int visibleRowFor(int sourceIndex) const;
   int sortedInsertPosition(int sourceIndex) const;
   void rebuildVisible();
-  QSize coverSize(const Game& game) const;
 
   QString dataDir_;
   // Source of truth: every known game in insertion order.
-  std::vector<Game> games_;
+  std::vector<Row> games_;
   // Indices into games_ that pass the filter, in sort order.
   std::vector<int> visible_;
   QString searchText_;
+  QString query_;
   QString sortMode_ = QStringLiteral("added");
   QString viewMode_ = QStringLiteral("all");
   QSet<QString> running_;
-  // Cover dimensions by relative path. Small icons still reach QML; the
-  // caller chooses whether to stretch them or show them as a centered icon.
-  mutable QHash<QString, QSize> coverSizeCache_;
+  mutable QHash<QString, QSize> imageSizes_;
 };
 
 }  // namespace cy

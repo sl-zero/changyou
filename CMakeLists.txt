@@ -65,22 +65,31 @@ qt_add_executable(changyou WIN32
   src/app/SaveWizardController.cpp
   src/app/BackupController.h
   src/app/BackupController.cpp)
-option(CHANGYOU_UI_SMOKE "Enable isolated theme captures in Windows CI" OFF)
+option(CHANGYOU_UI_SMOKE "Enable isolated Qt interaction tests and theme captures" OFF)
 if(CHANGYOU_UI_SMOKE)
   set_property(SOURCE src/app/main.cpp APPEND PROPERTY COMPILE_DEFINITIONS CHANGYOU_UI_SMOKE)
-  target_sources(changyou PRIVATE tests/app/ThemeSmoke.h tests/app/SessionSmoke.h)
+  find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
+  target_link_libraries(changyou PRIVATE Qt6::Test)
+  target_sources(changyou PRIVATE tests/app/ThemeSmoke.h tests/app/SessionSmoke.h
+                                  tests/app/InteractionSmoke.h tests/app/MotionSmoke.h
+                                  tests/app/InteractionCapture.h tests/app/PageSmoke.h
+                                  tests/app/ModelSmoke.h)
   set_property(SOURCE src/app/main.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/tests/app")
 endif()
 
 qt_add_qml_module(changyou
   URI ChangYou
   VERSION 1.0
+  SOURCES src/app/QmlBindings.h
   QML_FILES
     qml/Main.qml
     qml/theme/Theme.qml
     qml/components/GameCard.qml
     qml/components/GameCover.qml
     qml/components/SoftDialog.qml
+    qml/components/HintText.qml
+    qml/components/DialogNotice.qml
+    qml/components/FormScroll.qml
     qml/components/SoftDialogFooter.qml
     qml/components/SoftScrollBar.qml
     qml/components/LibraryGrid.qml
@@ -100,6 +109,7 @@ qt_add_qml_module(changyou
     qml/components/SoftMenuSeparator.qml
     qml/dialogs/AddGameDialog.qml
     qml/dialogs/PropertiesDialog.qml
+    qml/dialogs/RemoveGameDialog.qml
     qml/dialogs/SettingsDialog.qml
     qml/dialogs/SaveWizardDialog.qml
     qml/dialogs/BackupDialog.qml
@@ -155,6 +165,7 @@ target_link_options(changyou PRIVATE /MANIFEST:NO)
 
 target_link_libraries(changyou PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::Svg Qt6::Concurrent Qt6::Gui)
 target_link_libraries(changyou PRIVATE changyou_core)
+target_include_directories(changyou PRIVATE src/app)
 # Icon extraction uses the Win32 icon/shell APIs. dwmapi supplies the native
 # drop shadow / corner preference for the frameless window.
 target_link_libraries(changyou PRIVATE user32 gdi32 shell32 dwmapi)
@@ -175,6 +186,10 @@ endif()
 
 add_executable(TestGame tests/helper/TestGame.cpp)
 set_target_properties(TestGame PROPERTIES WIN32_EXECUTABLE FALSE)
+
+# Explicit local target, never part of CI, CTest or the portable package.
+add_executable(save_stress EXCLUDE_FROM_ALL tests/perf/save_stress.cpp)
+target_link_libraries(save_stress PRIVATE changyou_core psapi)
 
 add_executable(core_tests
   tests/core/test_smoke.cpp
@@ -198,9 +213,34 @@ gtest_discover_tests(core_tests
   PROPERTIES ENVIRONMENT "TEST_GAME_PATH=$<TARGET_FILE:TestGame>")
 add_dependencies(core_tests TestGame)
 
+add_test(NAME Packaging.PortableRoot
+  COMMAND powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass
+    -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/scripts/test-portable.ps1")
+add_test(NAME Acceptance.SaveObservations
+  COMMAND powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass
+    -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/scripts/test-save-observations.ps1")
+set_tests_properties(Packaging.PortableRoot Acceptance.SaveObservations PROPERTIES TIMEOUT 40)
+
 if(CHANGYOU_UI_SMOKE)
   add_dependencies(changyou TestGame)
+  add_test(NAME Interaction.Library COMMAND changyou --library-smoke)
+  add_test(NAME Interaction.SaveWizard COMMAND changyou --discovery-smoke)
+  add_test(NAME Model.ImageCacheAndSorting COMMAND changyou --model-smoke)
+  add_test(NAME Interaction.CompactPages COMMAND changyou --compact-smoke)
+  add_test(NAME Interaction.Pages COMMAND changyou --pages-smoke)
+  add_test(NAME Interaction.HeroPreview COMMAND changyou --hero-smoke)
+  add_test(NAME Interaction.Navigation COMMAND changyou --navigation-smoke)
+  add_test(NAME Interaction.Sidebar COMMAND changyou --sidebar-smoke)
+  add_test(NAME Interaction.ThemeTransition COMMAND changyou --theme-smoke)
+  set_tests_properties(Model.ImageCacheAndSorting Interaction.CompactPages Interaction.Library Interaction.SaveWizard Interaction.Pages Interaction.HeroPreview
+    Interaction.Navigation Interaction.Sidebar Interaction.ThemeTransition PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=1.25"
+    TIMEOUT 100)
   add_test(NAME Session.WizardLaunchBackupAndDedupe COMMAND changyou --session-smoke)
-  set_tests_properties(Session.WizardLaunchBackupAndDedupe PROPERTIES
+  add_test(NAME Session.RollbackAndLocks COMMAND changyou --rollback-smoke)
+  add_test(NAME Session.BackupListing COMMAND changyou --listing-smoke)
+  add_test(NAME Session.ConcurrentExitQueue COMMAND changyou --queue-smoke)
+  set_tests_properties(Session.WizardLaunchBackupAndDedupe Session.RollbackAndLocks
+    Session.BackupListing Session.ConcurrentExitQueue PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 160)
 endif()

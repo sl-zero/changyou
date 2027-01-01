@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
@@ -18,8 +20,17 @@ SoftDialog {
     property string gameId: ""
     property var details: ({})
     property string errorText: ""
-    // Set while App.saveGame is in flight; libraryChanged confirms success.
-    property bool awaitingSave: false
+    property string originalForm: ""
+    property string pendingAction: ""
+    customDismiss: true
+    onDismissRequested: requestAction("close")
+
+    Shortcut {
+        sequence: "Escape"
+        enabled: dialog.opened && !saveChanges.visible && !removeConfirm.visible
+        onActivated: dialog.requestAction("close")
+    }
+
     // Relative path under the data directory (same format as the library).
     property string coverPath: ""
     property string coverUrl: ""
@@ -33,7 +44,7 @@ SoftDialog {
     signal locateSaveRequested(string gameId)
     // Main closes properties and opens BackupDialog for this game.
     signal backupRequested(string gameId)
-    signal restoreRequested(string gameId)
+    signal quitRequested()
 
     ListModel {
         id: savePathModel
@@ -60,25 +71,11 @@ SoftDialog {
         return Qt.formatDateTime(date, "yyyy-MM-dd HH:mm")
     }
 
-    function pathFromUrl(url) {
-        var text = String(url)
-        if (text.indexOf("file:///") === 0) {
-            text = text.substring(8)
-            try {
-                return decodeURIComponent(text)
-            } catch (error) {
-                return text
-            }
-        }
-        if (text.indexOf("file://") === 0) text = text.substring(7)
-        return text
-    }
-
     function openFor(id) {
         gameId = id
         details = App.gameDetails(id)
         errorText = ""
-        awaitingSave = false
+        pendingAction = ""
 
         nameField.text = details.name ? details.name : ""
         executableField.text = details.executable ? details.executable : ""
@@ -100,6 +97,9 @@ SoftDialog {
             })
         }
 
+        nameField.cursorPosition = 0
+        notesArea.cursorPosition = 0
+        originalForm = JSON.stringify(formData())
         open()
     }
 
@@ -113,16 +113,27 @@ SoftDialog {
     }
 
     function addSaveFolder(url) {
-        const path = pathFromUrl(url)
+        const path = App.localPath(url)
         if (path.length === 0) return
         for (var i = 0; i < savePathModel.count; ++i) {
-            if (String(savePathModel.get(i).path) === path) return
+            if (App.sameSaveFolder(savePathModel.get(i).path, path)) {
+                errorText = qsTr("已经添加过这个文件夹。")
+                return
+            }
         }
+        errorText = ""
         savePathModel.append({
             "path": path,
             "label": qsTr("其他"),
             "primary": savePathModel.count === 0
         })
+    }
+
+    function removePath(row) {
+        errorText = ""
+        const primary = savePathModel.get(row).primary
+        savePathModel.remove(row)
+        if (primary && savePathModel.count > 0) setPrimary(0)
     }
 
     function setPrimary(row) {
@@ -144,19 +155,50 @@ SoftDialog {
         return paths
     }
 
-    function save() {
+    function guardQuit() {
+        if (!visible || JSON.stringify(formData()) === originalForm) return false
+        if (!saveChanges.visible && !removeConfirm.visible) requestAction("quit")
+        return true
+    }
+
+    function requestAction(action) {
+        if (JSON.stringify(formData()) === originalForm) {
+            finishAction(action)
+            return
+        }
+        pendingAction = action
+        saveChanges.open()
+    }
+
+    function finishAction(action) {
+        if (action === "locate") locateSaveRequested(gameId)
+        else if (action === "backup") backupRequested(gameId)
+        else {
+            close()
+            if (action === "quit") quitRequested()
+        }
+    }
+
+    function save(action) {
         if (nameField.text.trim().length === 0) {
             errorText = qsTr("请填写游戏名称。")
+            nameField.forceActiveFocus()
+            contentScroll.reveal(nameField)
             return
         }
         if (executableField.text.trim().length === 0) {
             errorText = qsTr("请填写可执行文件路径。")
+            executableField.forceActiveFocus()
+            contentScroll.reveal(executableField)
             return
         }
 
         errorText = ""
-        awaitingSave = true
-        App.saveGame({
+        if (App.saveGame(formData())) finishAction(action)
+    }
+
+    function formData() {
+        return {
             "id": dialog.gameId,
             "name": nameField.text,
             "executable": executableField.text,
@@ -166,7 +208,7 @@ SoftDialog {
             "savePaths": dialog.collectSavePaths(),
             "notes": notesArea.text,
             "favorite": favoriteBox.checked
-        })
+        }
     }
 
     FileDialog {
@@ -182,7 +224,7 @@ SoftDialog {
         title: qsTr("选择游戏可执行文件")
         fileMode: FileDialog.OpenFile
         nameFilters: [qsTr("可执行文件 (*.exe)")]
-        onAccepted: executableField.text = dialog.pathFromUrl(selectedFile)
+        onAccepted: executableField.text = App.localPath(selectedFile)
     }
 
     FolderDialog {
@@ -191,58 +233,61 @@ SoftDialog {
         onAccepted: dialog.addSaveFolder(selectedFolder)
     }
 
-    // Second confirmation for the destructive-looking action; the copy makes
-    // clear that only the library entry is removed.
     SoftDialog {
-        id: removeConfirm
-
-        width: 440
-        title: qsTr("从库中移除")
-
+        id: saveChanges
+        objectName: "property-changes"
+        width: 490
+        title: qsTr("保存修改吗？")
         contentItem: Text {
-            width: parent ? parent.width : 400
-            text: qsTr("确定要从游戏库中移除「%1」吗？")
-                      .arg(dialog.details.name ? dialog.details.name : "")
-                  + "\n"
-                  + qsTr("只会移除游戏库中的条目，不会删除本地游戏文件。")
+            text: dialog.pendingAction === "quit" ? qsTr("退出畅游前要保存这次修改吗？")
+                : dialog.pendingAction === "close" ? qsTr("游戏属性有尚未保存的修改。")
+                : qsTr("下一步会使用已保存的游戏属性和存档路径。")
             color: Theme.text
             font.family: Theme.fontFamily
             font.pixelSize: Theme.fontBody
             wrapMode: Text.Wrap
         }
-
         footer: SoftDialogFooter {
             spacing: 10
-
-            Item { Layout.fillWidth: true }
-
             SoftButton {
-                text: qsTr("取消")
-                onClicked: removeConfirm.close()
+                objectName: "discard-changes"
+                text: qsTr("放弃修改")
+                destructive: true
+                onClicked: {
+                    saveChanges.close()
+                    dialog.finishAction(dialog.pendingAction)
+                }
             }
-
+            Item { Layout.fillWidth: true }
             SoftButton {
-                text: qsTr("从库中移除")
+                text: qsTr("继续编辑")
+                onClicked: saveChanges.close()
+            }
+            SoftButton {
+                objectName: "save-continue"
+                text: dialog.pendingAction === "quit" ? qsTr("保存并退出")
+                    : dialog.pendingAction === "close" ? qsTr("保存并关闭") : qsTr("保存并继续")
                 highlighted: true
                 onClicked: {
-                    removeConfirm.close()
-                    App.removeGame(dialog.gameId)
+                    saveChanges.close()
+                    dialog.save(dialog.pendingAction)
                 }
             }
         }
     }
 
-    onClosed: awaitingSave = false
+    RemoveGameDialog {
+        id: removeConfirm
+        objectName: "remove-in-editor"
+    }
+
+    onClosed: {
+        saveChanges.close()
+        removeConfirm.close()
+    }
 
     Connections {
         target: App
-
-        function onLibraryChanged() {
-            if (dialog.opened && dialog.awaitingSave) {
-                dialog.awaitingSave = false
-                dialog.close()
-            }
-        }
 
         function onGameRemoved(id) {
             if (id === dialog.gameId) {
@@ -253,22 +298,12 @@ SoftDialog {
 
         function onErrorOccurred(message) {
             if (!dialog.opened) return
-            dialog.awaitingSave = false
             dialog.errorText = message
         }
     }
 
-    contentItem: ScrollView {
+    contentItem: FormScroll {
         id: contentScroll
-        clip: true
-        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-        ScrollBar.vertical: SoftScrollBar {
-            parent: contentScroll
-            x: contentScroll.mirrored ? 0 : contentScroll.width - width
-            y: contentScroll.topPadding
-            height: contentScroll.availableHeight
-            policy: ScrollBar.AsNeeded
-        }
 
         ColumnLayout {
             width: contentScroll.availableWidth
@@ -320,6 +355,7 @@ SoftDialog {
 
                     SoftTextField {
                         id: nameField
+                        objectName: "property-name"
                         Layout.fillWidth: true
                         placeholderText: qsTr("例如：示例游戏")
                     }
@@ -507,8 +543,10 @@ SoftDialog {
                 Item { Layout.fillWidth: true }
 
                 SoftButton {
+                    objectName: "property-locate"
                     text: qsTr("定位存档")
-                    onClicked: dialog.locateSaveRequested(dialog.gameId)
+                    enabled: !Backup.busy && !dialog.details.running
+                    onClicked: dialog.requestAction("locate")
                 }
 
                 SoftButton {
@@ -533,12 +571,15 @@ SoftDialog {
                     model: savePathModel
 
                     Rectangle {
+                        id: saveRow
+                        required property int index
+                        required property var model
                         Layout.fillWidth: true
                         implicitHeight: 38
                         radius: 8
-                        color: "#FFFFFF"
+                        color: Theme.panelBg
                         border.width: 1
-                        border.color: "#14000000"
+                        border.color: Theme.divider
 
                         RowLayout {
                             anchors.fill: parent
@@ -546,17 +587,17 @@ SoftDialog {
                             anchors.rightMargin: 6
                             spacing: 6
 
-                            Text {
-                                text: model.primary ? qsTr("主") : model.label
-                                color: model.primary ? Theme.accent : Theme.textSecondary
+                            HintText {
+                                text: saveRow.model.primary ? qsTr("主存档") : saveRow.model.label
+                                color: saveRow.model.primary ? Theme.accentStrong : Theme.textSecondary
                                 font.pixelSize: Theme.fontSmall
                                 font.bold: true
-                                Layout.preferredWidth: 28
+                                Layout.preferredWidth: 58
                             }
 
-                            Text {
+                            HintText {
                                 Layout.fillWidth: true
-                                text: model.path
+                                text: saveRow.model.path
                                 color: Theme.text
                                 font.pixelSize: Theme.fontCaption
                                 elide: Text.ElideMiddle
@@ -564,10 +605,10 @@ SoftDialog {
 
                             SoftButton {
                                 text: qsTr("设为主")
-                                enabled: !model.primary
+                                enabled: !saveRow.model.primary
                                 implicitHeight: 26
                                 font.pixelSize: Theme.fontSmall
-                                onClicked: dialog.setPrimary(index)
+                                onClicked: dialog.setPrimary(saveRow.index)
                             }
 
                             SoftButton {
@@ -575,14 +616,15 @@ SoftDialog {
                                 implicitHeight: 26
                                 font.pixelSize: Theme.fontSmall
                                 onClicked: App.openSaveFolder(dialog.gameId,
-                                    String(model.path))
+                                    String(saveRow.model.path))
                             }
 
                             SoftButton {
                                 text: qsTr("移除")
                                 implicitHeight: 26
                                 font.pixelSize: Theme.fontSmall
-                                onClicked: savePathModel.remove(index)
+                                destructive: true
+                                onClicked: dialog.removePath(saveRow.index)
                             }
                         }
                     }
@@ -603,20 +645,17 @@ SoftDialog {
                 Item { Layout.fillWidth: true }
 
                 SoftButton {
-                    text: qsTr("立即备份")
-                    onClicked: dialog.backupRequested(dialog.gameId)
-                }
-
-                SoftButton {
-                    text: qsTr("还原…")
-                    onClicked: dialog.restoreRequested(dialog.gameId)
+                    objectName: "property-backup"
+                    text: qsTr("管理备份与还原…")
+                    enabled: !Backup.busy
+                    onClicked: dialog.requestAction("backup")
                 }
             }
 
             Text {
                 Layout.fillWidth: true
                 visible: savePathModel.count === 0
-                text: qsTr("尚未定位存档文件夹，备份功能不可用。")
+                text: qsTr("定位存档后即可备份，也可先查看历史备份。")
                 color: Theme.textMuted
                 font.pixelSize: Theme.fontCaption
                 wrapMode: Text.Wrap
@@ -629,22 +668,34 @@ SoftDialog {
                 font.bold: true
             }
 
-            TextArea {
-                id: notesArea
+            ScrollView {
+                id: noteScroll
                 Layout.fillWidth: true
-                Layout.preferredHeight: 64
-                placeholderText: qsTr("可选")
-                wrapMode: TextArea.Wrap
+                Layout.preferredHeight: 80
+                clip: true
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                ScrollBar.vertical: SoftScrollBar { policy: ScrollBar.AsNeeded }
+                TextArea {
+                    id: notesArea
+                    objectName: "property-notes"
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontCaption
+                    color: Theme.text
+                    padding: 10
+                    rightPadding: 16
+                    placeholderTextColor: Theme.textMuted
+                    placeholderText: qsTr("记录攻略进度、补丁版本或启动说明")
+                    wrapMode: TextArea.Wrap
+                    textFormat: TextEdit.PlainText
+                    background: Rectangle {
+                        color: Theme.panelBg
+                        radius: Theme.radiusButton
+                        border.color: notesArea.activeFocus ? Theme.accentStrong : Theme.divider
+                        border.width: notesArea.activeFocus ? 2 : 1
+                    }
+                }
             }
 
-            Text {
-                Layout.fillWidth: true
-                visible: dialog.errorText.length > 0
-                text: dialog.errorText
-                color: Theme.dangerText
-                font.pixelSize: Theme.fontCaption
-                wrapMode: Text.Wrap
-            }
         }
     }
 
@@ -653,21 +704,30 @@ SoftDialog {
 
         SoftButton {
             text: qsTr("从库中移除…")
-            onClicked: removeConfirm.open()
+            destructive: true
+            objectName: "property-remove"
+            onClicked: {
+                removeConfirm.hasDraft = JSON.stringify(dialog.formData()) !== dialog.originalForm
+                removeConfirm.openFor(dialog.gameId)
+            }
         }
 
-        Item { Layout.fillWidth: true }
+        DialogNotice {
+            objectName: "property-error"
+            text: dialog.errorText
+        }
+        Item { Layout.fillWidth: true; visible: !dialog.errorText }
 
         SoftButton {
             text: qsTr("取消")
-            onClicked: dialog.close()
+            onClicked: dialog.requestAction("close")
         }
 
         SoftButton {
+            objectName: "property-save"
             text: qsTr("保存")
             highlighted: true
-            enabled: !dialog.awaitingSave
-            onClicked: dialog.save()
+            onClicked: dialog.save("close")
         }
     }
 }

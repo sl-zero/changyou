@@ -56,6 +56,7 @@ Rectangle {
 
             delegate: Button {
                 id: navButton
+                objectName: "nav-" + modelData.mode
 
                 required property int index
                 required property var modelData
@@ -65,6 +66,7 @@ Rectangle {
                 Layout.fillWidth: true
                 Layout.preferredHeight: Theme.navItemHeight
                 text: modelData.label
+                hoverEnabled: true
                 padding: 0
                 flat: true
                 onClicked: App.setViewMode(modelData.mode)
@@ -100,6 +102,19 @@ Rectangle {
                     radius: Theme.radiusNav
                     border.width: navButton.visualFocus ? 2 : 0
                     border.color: Theme.accentStrong
+                    color: "transparent"
+
+                    // Fade a fixed tint. Interpolating from transparent black
+                    // to a light background produces a gray flash mid-hover.
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: parent.radius
+                        color: Theme.accentSoft
+                        opacity: navButton.selected ? 1 : (navButton.hovered ? 0.34 : 0)
+                        Behavior on opacity {
+                            NumberAnimation { duration: Theme.hoverMs; easing.type: Easing.OutCubic }
+                        }
+                    }
 
                     Rectangle {
                         anchors.left: parent.left
@@ -121,23 +136,13 @@ Rectangle {
                         font.pixelSize: Theme.fontCaption
                         color: navButton.selected ? Theme.accentStrong : Theme.textMuted
                     }
-
-                    color: navButton.selected
-                        ? Theme.accentSoft
-                        : (navButton.hovered ? Theme.neutralHover : "transparent")
-
-                    Behavior on color {
-                        ColorAnimation {
-                            duration: Theme.hoverMs
-                            easing.type: Easing.OutCubic
-                        }
-                    }
                 }
             }
         }
 
         Button {
             id: addButton
+            objectName: "nav-add"
 
             Layout.fillWidth: true
             Layout.preferredHeight: 44
@@ -180,6 +185,7 @@ Rectangle {
                         ? Theme.accentStrongHover : Theme.accentStrong)
 
                 Behavior on color {
+                    enabled: Theme.animateControls
                     ColorAnimation {
                         duration: Theme.hoverMs
                         easing.type: Easing.OutCubic
@@ -220,10 +226,12 @@ Rectangle {
 
         Button {
             id: settingsButton
+            objectName: "nav-settings"
 
             Layout.fillWidth: true
             Layout.preferredHeight: Theme.navItemHeight
             text: qsTr("设置")
+            hoverEnabled: true
             padding: 0
             flat: true
             onClicked: root.settingsRequested()
@@ -253,12 +261,11 @@ Rectangle {
 
             background: Rectangle {
                 radius: Theme.radiusNav
-                color: settingsButton.hovered
-                    ? Theme.neutralHover
-                    : "transparent"
+                color: Theme.accentSoft
+                opacity: settingsButton.hovered ? 0.34 : 0
 
-                Behavior on color {
-                    ColorAnimation {
+                Behavior on opacity {
+                    NumberAnimation {
                         duration: Theme.hoverMs
                         easing.type: Easing.OutCubic
                     }

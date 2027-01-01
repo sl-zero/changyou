@@ -11,13 +11,18 @@ Menu {
     property int minimumWidth: 240
 
     padding: 6
+    delegate: SoftMenuItem {
+        objectName: subMenu ? "open-" + subMenu.objectName : ""
+    }
+    implicitHeight: Math.min(contentHeight + topPadding + bottomPadding,
+                             Overlay.overlay ? Overlay.overlay.height - 32 : 600)
     implicitWidth: Math.max(minimumWidth,
         contentWidth + leftPadding + rightPadding)
 
     background: Rectangle {
         implicitWidth: control.minimumWidth
         radius: Theme.radiusCard
-        color: Theme.surfaceStrong
+        color: Theme.panelBg
         border.width: 1
         border.color: Theme.divider
     }

@@ -11,10 +11,9 @@ namespace cy {
 
 class AppController;
 
-// QML-facing wrapper around BackupService. Archive creation, the pre-restore
-// safety backup, and the restore copy run on a worker thread; retention and
-// the published backup list are applied on the GUI thread only after the
-// worker finishes. Closing the dialog leaves the worker active.
+// One active disk operation at a time. Listing requests coalesce to the
+// latest game, while queued automatic backups retain their per-game locks.
+// Workers own only snapshots. Signals and model publication stay on the GUI.
 //
 // All file deletion is limited to old *.zip archives under
 // <dataDir>/backups/<gameId>/; save folders on disk are only ever read by
@@ -22,7 +21,9 @@ class AppController;
 class BackupController : public QObject {
   Q_OBJECT
   Q_PROPERTY(QVariantList backups READ backups NOTIFY backupsChanged)
-  // True from the start of a create/restore until the worker finishes,
+  Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
+  Q_PROPERTY(QString listNotice READ listNotice NOTIFY backupsChanged)
+  // True from the start of a create/restore/delete until the worker finishes,
   // including automatic backups waiting for the active operation.
   Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
 
@@ -31,8 +32,11 @@ class BackupController : public QObject {
 
   QVariantList backups() const;
 
-  // Reloads the backup list for gameId. A missing or unreadable backup
-  // directory yields an empty list rather than an error.
+  bool loading() const { return loading_; }
+  QString listNotice() const { return listNotice_; }
+
+  // Reads asynchronously. A missing directory is empty, while read errors
+  // are visible to the user. Re-selecting a game discards stale results.
   Q_INVOKABLE void refresh(const QString& gameId);
 
   // Verifies the game is stopped and has save paths, creates a zip on a
@@ -58,6 +62,7 @@ class BackupController : public QObject {
 
  signals:
   void backupsChanged();
+  void loadingChanged();
   void busyChanged();
   void backupCreated(const QString& backupId);
   void backupDeleted(const QString& backupId);
@@ -72,20 +77,16 @@ class BackupController : public QObject {
   void beginOperation(const QString& id);
   void finishOperation(const QString& id);
   void drainQueue();
-  // Lists backups once, optionally trims older zips using the same listing,
-  // and publishes the result. Used by refresh and after create/restore so a
-  // mutation never lists the directory twice.
-  void reload(const QString& gameId, bool trimOldBackups);
-  // Deletes records beyond the newest App.backupRetention archives (0 means
-  // unlimited). Records come from BackupService, so anything removed here is a
-  // validated archive inside the game's own backup directory; corrupt files
-  // and save folders are never touched. Returns false when any removal failed.
-  bool applyRetention(const std::vector<BackupRecord>& records, int limit);
+  void startListing();
+  void publish(const QString& gameId, const QVariantList& rows, const QString& notice);
 
   AppController* app_ = nullptr;
   BackupService service_;
   QString gameId_;
   QVariantList backups_;
+  QString listNotice_;
+  quint64 listingRevision_ = 0;
+  bool loading_ = false;
   bool busy_ = false;
   QQueue<QString> pending_;
 };

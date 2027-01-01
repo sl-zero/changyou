@@ -8,8 +8,15 @@ import ChangYou
 // of a fast A-then-B double click winning).
 Item {
     id: card
+    objectName: "gameCard-" + gameId
 
-    property string gameId: ""
+    // Bound delegates receive these roles directly from GameListModel.
+    required property string gameId
+    required property string name
+    required property string coverUrl
+    required property bool coverSmall
+    required property bool running
+    required property bool missing
     property bool selected: false
 
     // Scene coordinates (not card-local) so Main can place the context menu.
@@ -19,6 +26,13 @@ Item {
 
     implicitWidth: 168
     implicitHeight: Math.round(implicitWidth * 4 / 3)
+
+    // Move only the artwork. Moving the hit area under a stationary mouse
+    // can repeatedly enter and leave at the lower edge.
+    property real lift: pointerInside && !Theme.reducedMotion ? 2 : 0
+    Behavior on lift {
+        NumberAnimation { duration: Theme.hoverMs; easing.type: Easing.OutCubic }
+    }
 
     // Soft accent outline behind the card: solid while selected, faint while
     // hovered so the 180ms intent delay still has immediate feedback.
@@ -42,6 +56,8 @@ Item {
     Rectangle {
         id: shell
         anchors.fill: parent
+        anchors.topMargin: -card.lift
+        anchors.bottomMargin: card.lift
         radius: Theme.radiusCard
         color: Theme.cardBg
         border.width: card.selected ? 0 : 1
@@ -54,9 +70,9 @@ Item {
         GameCover {
             id: gameCover
             anchors.fill: parent
-            source: model.coverUrl
-            smallCover: model.coverSmall
-            gameName: model.name
+            source: card.coverUrl
+            smallCover: card.coverSmall
+            gameName: card.name
             showName: true
             radius: Theme.radiusCard
         }
@@ -70,6 +86,8 @@ Item {
                 bottom: parent.bottom
             }
             height: Math.round(parent.height * 0.4)
+            bottomLeftRadius: Theme.radiusCard
+            bottomRightRadius: Theme.radiusCard
             visible: !gameCover.textOnly
             gradient: Gradient {
                 GradientStop { position: 0.0; color: "#00101828" }
@@ -77,18 +95,17 @@ Item {
             }
         }
 
-        Text {
+        HintText {
             anchors {
                 left: parent.left
-                right: parent.right
+                right: launchButton.left
                 bottom: parent.bottom
-                leftMargin: 12
-                // Leave room for the launch pill in the bottom-right corner.
-                rightMargin: 76
+                leftMargin: 10
+                rightMargin: 6
                 bottomMargin: 10
             }
             visible: !gameCover.textOnly
-            text: model.name
+            text: card.name
             color: "#FFFFFF"
             font.family: Theme.fontFamily
             font.pixelSize: Theme.fontBody
@@ -97,7 +114,7 @@ Item {
         }
 
         Rectangle {
-            visible: model.missing
+            visible: card.missing
             anchors {
                 left: parent.left
                 top: parent.top
@@ -123,7 +140,7 @@ Item {
         }
 
         Rectangle {
-            visible: model.running
+            visible: card.running
             anchors {
                 right: parent.right
                 top: parent.top
@@ -162,6 +179,7 @@ Item {
         // hover intent), giving a one-click path to properties.
         Button {
             id: propertyButton
+            objectName: "gamePropertiesButton"
             anchors {
                 top: parent.top
                 right: parent.right
@@ -197,6 +215,7 @@ Item {
         // a real Button so keyboard focus and accessibility keep working.
         Button {
             id: launchButton
+            objectName: "cardLaunch-" + card.gameId
             anchors {
                 right: parent.right
                 bottom: parent.bottom
@@ -206,7 +225,7 @@ Item {
             text: qsTr("启动")
             // A missing executable has no launch target; the card badge and
             // the context menu's 重新定位 entry carry the recovery path.
-            enabled: !model.running && !model.missing
+            enabled: !card.running && !card.missing
             implicitWidth: Math.max(52, implicitContentWidth + 20)
             implicitHeight: 28
             padding: 0
@@ -234,42 +253,18 @@ Item {
                 opacity: launchButton.enabled ? 1.0 : 0.75
 
                 Behavior on color {
+                    enabled: Theme.animateControls
                     ColorAnimation { duration: Theme.animMs }
                 }
             }
         }
     }
 
-    // Hover intent: only a deliberate 180ms dwell previews, so sweeping the
-    // pointer across the grid does not rapidly flip the hero.
-    property string pendingPreviewId: ""
+    // Keep hit testing on the stable card bounds, including its child buttons.
+    // The grid owns the timers so two cards cannot race to update the hero.
+    readonly property bool pointerInside: hover.hovered
 
-    HoverHandler {
-        id: hover
-
-        onHoveredChanged: {
-            if (hovered) {
-                card.pendingPreviewId = card.gameId
-                previewTimer.restart()
-            } else {
-                previewTimer.stop()
-                card.pendingPreviewId = ""
-            }
-        }
-    }
-
-    Timer {
-        id: previewTimer
-        interval: 180
-        repeat: false
-
-        onTriggered: {
-            if (hover.hovered && card.pendingPreviewId.length > 0
-                    && card.pendingPreviewId === card.gameId) {
-                App.previewGame(card.pendingPreviewId)
-            }
-        }
-    }
+    HoverHandler { id: hover }
 
     TapHandler {
         acceptedButtons: Qt.RightButton

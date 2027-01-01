@@ -1,13 +1,16 @@
 #pragma once
 
 #include <QObject>
+#include <QRect>
 #include <QSet>
 #include <QString>
 #include <QUrl>
 #include <QVariantList>
 #include <QVariantMap>
 
+#include <map>
 #include <memory>
+#include <thread>
 
 #include "app/GameListModel.h"
 #include "app/HeroState.h"
@@ -24,7 +27,7 @@ class GameLibrary;
 // "App" context property before Main.qml is loaded.
 class AppController : public QObject {
   Q_OBJECT
-  Q_PROPERTY(GameListModel* gameModel READ gameModel CONSTANT)
+  Q_PROPERTY(cy::GameListModel* gameModel READ gameModel CONSTANT)
   Q_PROPERTY(QString dataDir READ dataDir CONSTANT)
   // Current hero game: hover preview first, otherwise the pinned game.
   Q_PROPERTY(QString heroGameId READ heroGameId NOTIFY heroChanged)
@@ -92,6 +95,7 @@ class AppController : public QObject {
   bool blueAccent() const;
 
   // Persists the normal (non-maximized) window rectangle supplied by QML.
+  Q_INVOKABLE QRect workAreaAt(int x, int y) const;
   Q_INVOKABLE void saveWindowGeometry(int x, int y, int width, int height);
   // Accepts only 0 (unlimited), 5, 10, 20; anything else falls back to 10.
   Q_INVOKABLE void setBackupRetention(int retention);
@@ -107,7 +111,7 @@ class AppController : public QObject {
   // Persists edits from the properties dialog. Only the user-editable fields
   // are taken from the map; playtime/last-played/addedAt and the id are
   // preserved from the stored entry.
-  Q_INVOKABLE void saveGame(const QVariantMap& data);
+  Q_INVOKABLE bool saveGame(const QVariantMap& data);
 
   // Removes only the library entry; files on disk are never deleted.
   Q_INVOKABLE void removeGame(const QString& id);
@@ -150,6 +154,8 @@ class AppController : public QObject {
 
   // Converts a native path typed in QML into a file URL.
   Q_INVOKABLE QUrl toFileUrl(const QString& path) const;
+  Q_INVOKABLE QString localPath(const QUrl& url) const;
+  Q_INVOKABLE bool sameSaveFolder(const QString& left, const QString& right) const;
 
   // Resolves a data-directory-relative path (for example a cover path) to a
   // local file URL for previews.
@@ -167,7 +173,7 @@ class AppController : public QObject {
   // Replaces the stored save locations. The first path becomes primary and
   // labels default to 主存档 / 存档 N. Only library metadata is written; save
   // folders on disk are never created, modified, or deleted.
-  Q_INVOKABLE void setSavePaths(const QString& id, const QVariantList& paths);
+  Q_INVOKABLE bool setSavePaths(const QString& id, const QVariantList& paths);
 
   // Opens Explorer with the game's executable selected. Read-only: the file
   // and its folder are never modified. Emits errorOccurred when the stored
@@ -220,7 +226,7 @@ class AppController : public QObject {
   HeroState hero_;
   // Ids with a live launch watcher. Guards against a double click starting a
   // second process for the same game before the first exits.
-  QSet<QString> activeLaunches_;
+  std::map<QString, std::jthread> activeLaunches_;
   QSet<QString> saveLocks_;
   bool reducedMotion_ = false;
   // Bumped by cancelScan/new scans; a worker only applies its result when the

@@ -5,9 +5,8 @@ import ChangYou
 // Data-driven hero area. The default page is shown while no game is current;
 // previewing or pinning a card swaps in that game's art and metadata.
 //
-// Crossfade strategy: two async Image layers sit above a colored fallback.
-// The incoming layer is loaded while transparent, then fades in as the
-// outgoing layer fades out and rises 12px, so there is never a white frame.
+// Keep the outgoing artwork until the requested game image is ready. The
+// two theme illustrations are independent of these per-game image buffers.
 Item {
     id: panel
 
@@ -23,38 +22,28 @@ Item {
 
     readonly property string currentId: App.heroGameId
     readonly property bool showingGame: currentId.length > 0
-    readonly property bool gameMissing: showingGame
-        && details.missing === true
-    readonly property string launchNote: showingGame && details.launchNote
+    // Keep the outgoing text and cover while the page fades. The actual
+    // action target is always currentId, never the previous display record.
+    property var details: ({})
+    readonly property bool gameMissing: details.missing === true
+    readonly property string launchNote: details.launchNote
         ? String(details.launchNote) : ""
 
-    // gameDetails() is a plain function, not a notifying property. Bump this
-    // revision when the controller reports a state change so playtime and
-    // last-played text refresh after a session ends.
-    property int detailsRevision: 0
-    readonly property var details: {
-        detailsRevision
-        return currentId.length > 0 ? App.gameDetails(currentId) : ({})
+    function refreshDetails() {
+        if (currentId.length > 0) details = App.gameDetails(currentId)
     }
 
     // A real, large wide hero fills the 16:9 band. CoverService also generates
     // a 1280x720 blurred "hero" for every 3:4 cover/exe icon; those stay behind
     // the side card as a dimmed game-derived backdrop.
-    readonly property int heroPixelWidth: showingGame
-        ? Math.max(0, Number(details.heroWidth) || 0) : 0
-    readonly property int heroPixelHeight: showingGame
-        ? Math.max(0, Number(details.heroHeight) || 0) : 0
-    readonly property int coverPixelWidth: showingGame
-        ? Math.max(0, Number(details.coverWidth) || 0) : 0
-    readonly property int coverPixelHeight: showingGame
-        ? Math.max(0, Number(details.coverHeight) || 0) : 0
-    readonly property bool hasHeroArt: showingGame
-        && details.heroUrl && String(details.heroUrl).length > 0
+    readonly property int heroPixelWidth: Math.max(0, Number(details.heroWidth) || 0)
+    readonly property int heroPixelHeight: Math.max(0, Number(details.heroHeight) || 0)
+    readonly property int coverPixelWidth: Math.max(0, Number(details.coverWidth) || 0)
+    readonly property int coverPixelHeight: Math.max(0, Number(details.coverHeight) || 0)
+    readonly property bool hasHeroArt: Boolean(details.heroUrl)
     readonly property bool hasCustomHero: hasHeroArt
         && heroPixelWidth >= 1600 && heroPixelHeight >= 900
-    readonly property string sideCoverUrl: showingGame
-        && details.coverUrl && String(details.coverUrl).length > 0
-        ? String(details.coverUrl) : ""
+    readonly property string sideCoverUrl: details.coverUrl ? String(details.coverUrl) : ""
     readonly property bool smallSideCover: coverPixelWidth > 0
         && (coverPixelWidth < 256 || coverPixelHeight < 256)
     readonly property int sideCardWidth: Math.max(150,
@@ -62,35 +51,50 @@ Item {
     // Keep the text column clear of the side card at the 1080px minimum.
     readonly property real textColumnWidth: Math.min(620,
         Math.max(260, panel.width - 80
-            - (showingGame && !hasCustomHero ? sideCardWidth + 32 : 0)))
+            - (!hasCustomHero ? sideCardWidth + 32 : 0)))
 
     readonly property string imageUrl:
-        hasHeroArt ? String(details.heroUrl) : ""
+        showingGame && hasHeroArt ? String(details.heroUrl) : ""
 
-    property string activeImageUrl: ""
     property var frontLayer: imageA
+    property var pendingLayer: null
 
     function showImage(url) {
-        if (url === activeImageUrl) return
-        activeImageUrl = url
-
-        if (url.length === 0) {
+        pendingLayer = null
+        if (!url) {
             imageA.opacity = 0
             imageB.opacity = 0
             return
         }
 
+        // A fast A -> B -> A move may return to the still-visible layer
+        // before B decodes. Its delayed completion must not replace A.
+        if (String(frontLayer.source) === url && frontLayer.status === Image.Ready) {
+            frontLayer.opacity = 1
+            return
+        }
+
         const incoming = frontLayer === imageA ? imageB : imageA
-        const outgoing = frontLayer === imageA ? imageA : imageB
-
+        pendingLayer = incoming
         incoming.source = url
-        incoming.opacity = 0
-        incoming.y = Theme.reducedMotion ? 0 : 12
-        incoming.opacity = 1
-        outgoing.opacity = 0
+        presentImage(incoming) // A cached image may already be ready.
+    }
 
-        frontLayer = incoming
-        riseAnimation.restart()
+    function presentImage(layer) {
+        if (layer !== pendingLayer) return
+        if (layer.status === Image.Error) {
+            pendingLayer = null
+            imageA.opacity = 0
+            imageB.opacity = 0
+            return
+        }
+        if (layer.status !== Image.Ready) return
+        pendingLayer = null
+        riseAnimation.stop()
+        frontLayer.opacity = 0
+        frontLayer = layer
+        layer.opacity = 1
+        riseAnimation.start()
     }
 
     function formatPlaytime(seconds) {
@@ -114,35 +118,20 @@ Item {
         return Qt.formatDateTime(date, "yyyy-MM-dd HH:mm")
     }
 
+    onCurrentIdChanged: refreshDetails()
     onImageUrlChanged: showImage(imageUrl)
-    Component.onCompleted: showImage(imageUrl)
+    Component.onCompleted: refreshDetails()
 
     Connections {
         target: App
-
         function onSessionRecorded(id, seconds) {
-            panel.detailsRevision++
+            if (id === panel.currentId) panel.refreshDetails()
         }
-
         function onGameRunningChanged(id, running) {
-            panel.detailsRevision++
+            if (id === panel.currentId) panel.refreshDetails()
         }
-
-        function onGameAdded(id) {
-            panel.detailsRevision++
-        }
-
-        function onLibraryChanged() {
-            panel.detailsRevision++
-        }
-
-        function onGameRemoved(id) {
-            panel.detailsRevision++
-        }
-
-        function onErrorOccurred(message) {
-            panel.detailsRevision++
-        }
+        function onLibraryChanged() { panel.refreshDetails() }
+        function onErrorOccurred(message) { panel.refreshDetails() }
     }
 
     NumberAnimation {
@@ -172,28 +161,49 @@ Item {
             color: Theme.bgMid
         }
 
-        RoundedImage {
+        // The two local illustrations have stable sources. Only fade the
+        // upper layer: the lower one stays opaque until fully covered, even
+        // when the user reverses direction before the transition ends.
+        Item {
             id: defaultBackdrop
             anchors.fill: parent
-            asynchronous: true
-            cache: true
-            fillMode: Image.PreserveAspectCrop
-            smooth: true
-            radius: Theme.radiusHero
-            source: Theme.defaultPageArt
-            // Decode at ~2x the on-screen width instead of the full 2000px
-            // source on small windows; the full-resolution hero above keeps
-            // its original pixels.
-            sourceWidth: Math.min(2000,
-                Math.max(800, Math.round(width * 2)))
-            opacity: panel.showingGame ? 0.0 : 0.94
-            visible: opacity > 0.01
+            visible: gameBackdrop.opacity < 1
 
-            Behavior on opacity {
-                NumberAnimation {
-                    duration: Theme.animMs
-                    easing.type: Easing.OutCubic
+            component SceneArt: RoundedImage {
+                readonly property bool ready: status === Image.Ready
+                anchors.fill: parent
+                asynchronous: true
+                cache: true
+                fillMode: Image.PreserveAspectCrop
+                smooth: true
+                radius: Theme.radiusHero
+            }
+
+            SceneArt {
+                id: sunset
+                objectName: "scene-sunset"
+                source: Theme.sunsetArt
+                visible: rain.opacity < 1
+            }
+
+            SceneArt {
+                id: rain
+                objectName: "scene-rain"
+                source: Theme.rainArt
+                // Keep whichever illustration finished loading first until
+                // the requested one is available. Resizes do not re-decode.
+                opacity: ready && (Theme.blueAccent || !sunset.ready) ? 1 : 0
+                visible: opacity > 0
+                Behavior on opacity {
+                    enabled: sunset.ready && rain.ready
+                    NumberAnimation { duration: Theme.sceneMs; easing.type: Easing.InOutSine }
                 }
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                radius: Theme.radiusHero
+                color: Qt.alpha(Theme.bgMid, 0.06)
             }
         }
 
@@ -261,7 +271,7 @@ Item {
                 anchors {
                     right: parent.right
                     top: parent.top
-                    rightMargin: -110
+                    rightMargin: Theme.radiusHero
                     topMargin: -150
                 }
             }
@@ -274,7 +284,7 @@ Item {
                 anchors {
                     left: parent.left
                     bottom: parent.bottom
-                    leftMargin: -100
+                    leftMargin: Theme.radiusHero
                     bottomMargin: -140
                 }
             }
@@ -282,7 +292,9 @@ Item {
 
         RoundedImage {
             id: imageA
-            anchors.fill: parent
+            width: parent.width
+            height: parent.height
+            onStatusChanged: panel.presentImage(this)
             fillMode: Image.PreserveAspectCrop
             asynchronous: true
             cache: true
@@ -302,7 +314,9 @@ Item {
 
         RoundedImage {
             id: imageB
-            anchors.fill: parent
+            width: parent.width
+            height: parent.height
+            onStatusChanged: panel.presentImage(this)
             fillMode: Image.PreserveAspectCrop
             asynchronous: true
             cache: true
@@ -324,6 +338,7 @@ Item {
         // so the cover art stays visible.
         Rectangle {
             anchors.fill: parent
+            radius: Theme.radiusHero
             opacity: panel.showingGame ? 1 : 0
             visible: opacity > 0
 
@@ -382,10 +397,9 @@ Item {
                 anchors.fill: parent
                 // Do not decode the cover while the card is hidden behind a
                 // custom hero.
-                source: panel.showingGame && !panel.hasCustomHero
-                    ? panel.sideCoverUrl : ""
+                source: !panel.hasCustomHero ? panel.sideCoverUrl : ""
                 smallCover: panel.smallSideCover
-                gameName: panel.showingGame ? String(panel.details.name) : ""
+                gameName: panel.details.name ? String(panel.details.name) : ""
                 showName: true
                 radius: Theme.radiusCard
             }
@@ -397,6 +411,8 @@ Item {
                     bottom: parent.bottom
                 }
                 height: Math.round(parent.height * 0.28)
+                bottomLeftRadius: Theme.radiusCard
+                bottomRightRadius: Theme.radiusCard
                 gradient: Gradient {
                     GradientStop { position: 0.0; color: "#00000000" }
                     GradientStop { position: 1.0; color: "#66101828" }
@@ -407,6 +423,7 @@ Item {
         // ---- Default page --------------------------------------------
         Item {
             id: defaultPage
+            enabled: !panel.showingGame
             anchors.fill: parent
             opacity: panel.showingGame ? 0 : 1
             visible: opacity > 0
@@ -431,7 +448,7 @@ Item {
                     SceneMark {}
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
-                        text: Theme.blueAccent ? "RAINY  HOUR" : "AFTERGLOW"
+                        text: Theme.rainMix >= 0.5 ? "RAINY  HOUR" : "AFTERGLOW"
                         color: Theme.accentStrong
                         font.family: "Segoe UI"
                         font.bold: true
@@ -471,6 +488,7 @@ Item {
                             model: [qsTr("樱色晚霞"), qsTr("雨幕蓝调")]
                             delegate: Button {
                                 id: sceneButton
+                                objectName: index === 1 ? "theme-rain" : "theme-sunset"
                                 required property int index
                                 required property string modelData
                                 readonly property bool activeScene: Theme.blueAccent === (index === 1)
@@ -486,7 +504,6 @@ Item {
                                          : sceneButton.hovered ? Theme.accentSoft : "transparent"
                                     border.width: sceneButton.visualFocus ? 2 : 0
                                     border.color: Theme.text
-                                    Behavior on color { ColorAnimation { duration: Theme.hoverMs } }
                                 }
                                 contentItem: Text {
                                     text: sceneButton.text
@@ -507,6 +524,7 @@ Item {
         // ---- Current game page ---------------------------------------
         Item {
             id: gamePage
+            enabled: panel.showingGame
             anchors.fill: parent
             opacity: panel.showingGame ? 1 : 0
             visible: opacity > 0
@@ -528,7 +546,8 @@ Item {
                 }
                 spacing: 12
 
-                Text {
+                HintText {
+                    objectName: "heroGameTitle"
                     width: panel.textColumnWidth
                     text: panel.details.name
                         ? String(panel.details.name)
@@ -556,7 +575,7 @@ Item {
                 // replaces 启动 with 重新定位; launchNote alone leaves the launch
                 // button usable, matching the "does not block normal launch"
                 // contract in the design.
-                Text {
+                HintText {
                     width: panel.textColumnWidth
                     visible: panel.gameMissing || panel.launchNote.length > 0
                     text: panel.gameMissing
@@ -575,6 +594,7 @@ Item {
 
                     Button {
                         id: heroLaunchButton
+                        objectName: "hero-launch"
                         implicitWidth: 118
                         implicitHeight: 42
                         padding: 0
@@ -613,6 +633,7 @@ Item {
                                         ? Theme.accentStrongHover : Theme.accentStrong))
 
                             Behavior on color {
+                                enabled: Theme.animateControls
                                 ColorAnimation { duration: Theme.hoverMs }
                             }
                         }
@@ -660,6 +681,7 @@ Item {
                             border.color: Theme.onDarkBorder
 
                             Behavior on color {
+                                enabled: Theme.animateControls
                                 ColorAnimation { duration: Theme.hoverMs }
                             }
                         }
@@ -695,6 +717,7 @@ Item {
                             border.color: Theme.onDarkBorder
 
                             Behavior on color {
+                                enabled: Theme.animateControls
                                 ColorAnimation { duration: Theme.hoverMs }
                             }
                         }

@@ -59,6 +59,7 @@ Item {
         visible: root.hasCover && root.smallCover
         source: root.source
         asynchronous: true
+        retainWhileLoading: true
         cache: true
         smooth: true
         fillMode: Image.PreserveAspectFit

@@ -3,13 +3,11 @@
 #include <QDebug>
 #include <QDir>
 #include <QFileInfo>
-#include <QMetaObject>
-#include <QPointer>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QSet>
 #include <QStringList>
 
 #include <chrono>
-#include <thread>
 #include <utility>
 
 #include "app/AppController.h"
@@ -35,8 +33,9 @@ void appendRoot(std::vector<std::string>* roots, QSet<QString>* seen,
 
 }  // namespace
 
-SaveWizardController::SaveWizardController(AppController* app, QObject* parent)
-    : QObject(parent), app_(app) {
+SaveWizardController::SaveWizardController(AppController* app, QObject* parent,
+                                           ScanScope scope)
+    : QObject(parent), app_(app), scope_(scope) {
   if (app_) connect(app_, &AppController::gameRunningChanged, this,
                     [this](const QString& id, bool running) {
     if (!running && id == gameId_ && state_ == QStringLiteral("waiting"))
@@ -45,10 +44,7 @@ SaveWizardController::SaveWizardController(AppController* app, QObject* parent)
 }
 
 SaveWizardController::~SaveWizardController() {
-  // Background watchers hold a QPointer and will only release their job handle
-  // when the game exits; they never kill the game.
-  cancelled_.store(true);
-  ++generation_;
+  scanStop_.request_stop();
 }
 
 QString SaveWizardController::state() const { return state_; }
@@ -64,6 +60,8 @@ void SaveWizardController::setState(const QString& state) {
 }
 
 void SaveWizardController::fail(const QString& message) {
+  scanStop_.request_stop();
+  ++generation_;
   snapshot_.reset();
   setState(QStringLiteral("error"));
   emit failed(message);
@@ -73,6 +71,9 @@ SnapshotOptions SaveWizardController::buildOptions(
     const QVariantMap& details) const {
   SnapshotOptions options;
   options.maxDepth = 5;
+  // A restore for another game can run during a long wizard session. Its
+  // staging files must not consume watch capacity or become candidates.
+  options.excludedRoot = QDir(app_->dataDir()).filePath("backups").toStdString();
   options.skipNames = {"temp",     "packages",   "microsoft",  "google",
                        "mozilla",  "code",       "npm",        "crashdumps",
                        "cache",    "gpucache",   "shadercache", "webcache"};
@@ -89,6 +90,12 @@ SnapshotOptions SaveWizardController::buildOptions(
   }
   if (!workingDirectory.isEmpty()) {
     appendRoot(&roots, &seen, workingDirectory);
+  }
+
+  // Isolated interaction tests must not traverse the user's profile.
+  if (scope_ == ScanScope::GameFoldersOnly) {
+    options.roots = std::move(roots);
+    return options;
   }
 
   const path::KnownFolder knownFolders[] = {
@@ -135,29 +142,29 @@ void SaveWizardController::start(const QString& gameId) {
 
   // Invalidate any previous session. A launched game keeps running: its
   // watcher only releases the job handle when the process tree exits.
-  cancelled_.store(true);
+  scanStop_.request_stop();
   ++generation_;
   const int generation = generation_;
 
   gameId_ = trimmed;
   gameName_ =
       details.value(QStringLiteral("name")).toString().toUtf8().toStdString();
+  scanStop_ = std::stop_source{};
   options_ = buildOptions(details);
+  options_.stop = scanStop_.get_token();
   startFileTime_ = time::currentFileTime();
   snapshot_.reset();
   if (!candidates_.isEmpty()) {
     candidates_.clear();
     emit candidatesChanged();
   }
-  cancelled_.store(false);
   setState(QStringLiteral("capturing"));
 
-  QPointer<SaveWizardController> self(this);
   auto snapshot = std::make_shared<SaveSnapshot>();
   const SnapshotOptions options = options_;
   const uint64_t startFileTime = startFileTime_;
 
-  std::thread([self, snapshot, options, startFileTime, generation]() {
+  (void)QtConcurrent::run([snapshot, options, startFileTime]() {
     const auto scanStart = std::chrono::steady_clock::now();
     const VoidResult captured = snapshot->captureBefore(options, startFileTime);
     const long long elapsedMs =
@@ -167,26 +174,16 @@ void SaveWizardController::start(const QString& gameId) {
     Logger::info("Save scan baseline: roots=" +
                  std::to_string(options.roots.size()) +
                  ", ms=" + std::to_string(elapsedMs));
-    if (self.isNull()) return;
-    QMetaObject::invokeMethod(
-        self.data(),
-        [self, snapshot, captured, generation]() {
-          SaveWizardController* controller = self.data();
-          if (controller == nullptr) return;
-          if (generation != controller->generation_ ||
-              controller->cancelled_.load()) {
-            return;
-          }
-          if (!captured.ok) {
-            controller->fail(QStringLiteral("扫描存档目录失败：%1")
-                                 .arg(u8(captured.error)));
-            return;
-          }
-          controller->snapshot_ = snapshot;
-          controller->setState(QStringLiteral("ready"));
-        },
-        Qt::QueuedConnection);
-  }).detach();
+    return captured;
+  }).then(this, [this, snapshot, generation](const VoidResult& captured) {
+    if (generation != generation_) return;
+    if (!captured.ok) {
+      fail(QStringLiteral("扫描存档目录失败：%1").arg(u8(captured.error)));
+      return;
+    }
+    snapshot_ = snapshot;
+    setState(QStringLiteral("ready"));
+  });
 }
 
 void SaveWizardController::beginFirstRun() {
@@ -198,9 +195,7 @@ void SaveWizardController::beginFirstRun() {
     fail(QStringLiteral("请先选择游戏。"));
     return;
   }
-  // A repeated click while the watcher is already waiting must not launch a
-  // second copy of the game.
-  if (state_ == QStringLiteral("waiting")) return;
+  if (state_ != QStringLiteral("ready") || !snapshot_) return;
 
   const QVariantMap details = app_->gameDetails(gameId_);
   if (details.isEmpty()) {
@@ -213,7 +208,10 @@ void SaveWizardController::beginFirstRun() {
   }
   // One owner for process tracking, statistics and exit backups, even
   // if the user dismisses the wizard while playing.
-  app_->launchGame(gameId_);
+  const int generation = generation_;
+  const QString id = gameId_;
+  app_->launchGame(id);
+  if (generation != generation_) return;
   if (!app_->gameDetails(gameId_).value(QStringLiteral("running")).toBool()) {
     fail(QStringLiteral("游戏未能启动，请检查路径或等待存档操作完成。"));
     return;
@@ -241,10 +239,10 @@ void SaveWizardController::finishAndAnalyze() {
   const uint64_t startFileTime = startFileTime_;
   const std::string gameName = gameName_;
   const int generation = generation_;
+  externalObservation_ = state_ == QStringLiteral("ready");
   setState(QStringLiteral("analyzing"));
 
-  QPointer<SaveWizardController> self(this);
-  std::thread([self, snapshot, options, startFileTime, gameName, generation]() {
+  (void)QtConcurrent::run([snapshot, options, startFileTime, gameName]() {
     const auto scanStart = std::chrono::steady_clock::now();
     Result<std::vector<SaveCandidate>> found =
         snapshot->findCandidates(options, startFileTime, gameName);
@@ -254,22 +252,8 @@ void SaveWizardController::finishAndAnalyze() {
             .count();
 
     if (!found.ok) {
-      Logger::warn("Save scan analysis failed: " + found.error);
-      if (self.isNull()) return;
-      QMetaObject::invokeMethod(
-          self.data(),
-          [self, found, generation]() {
-            SaveWizardController* controller = self.data();
-            if (controller == nullptr) return;
-            if (generation != controller->generation_ ||
-                controller->cancelled_.load()) {
-              return;
-            }
-            controller->fail(QStringLiteral("分析存档位置失败：%1")
-                                 .arg(u8(found.error)));
-          },
-          Qt::QueuedConnection);
-      return;
+      if (!options.stop.stop_requested()) Logger::warn("Save scan analysis failed: " + found.error);
+      return found;
     }
 
     // First-run semantics: only locations that actually changed during this
@@ -314,35 +298,23 @@ void SaveWizardController::finishAndAnalyze() {
                  ", offered=" + std::to_string(sessionCandidates.size()) +
                  ", ms=" + std::to_string(elapsedMs));
 
-    if (self.isNull()) return;
-    QMetaObject::invokeMethod(
-        self.data(),
-        [self, sessionCandidates = std::move(sessionCandidates),
-         generation]() {
-          SaveWizardController* controller = self.data();
-          if (controller == nullptr) return;
-          if (generation != controller->generation_ ||
-              controller->cancelled_.load()) {
-            // A cancelled session must never publish candidates or set
-            // "results", even though the core scan itself cannot be aborted.
-            Logger::info("Save scan result ignored (cancelled or superseded)");
-            return;
-          }
-          if (controller->state_ != QStringLiteral("analyzing")) {
-            Logger::info("Save scan result ignored (state " +
-                         controller->state_.toUtf8().toStdString() + ")");
-            return;
-          }
-          controller->candidates_ = toVariantList(sessionCandidates);
-          emit controller->candidatesChanged();
-          controller->setState(QStringLiteral("results"));
-        },
-        Qt::QueuedConnection);
-  }).detach();
+    found.value = std::move(sessionCandidates);
+    return found;
+  }).then(this, [this, generation](const Result<std::vector<SaveCandidate>>& found) {
+    if (generation != generation_ || state_ != QStringLiteral("analyzing")) return;
+    if (!found.ok) {
+      fail(QStringLiteral("分析存档位置失败：%1").arg(u8(found.error)));
+      return;
+    }
+    snapshot_.reset();
+    candidates_ = toVariantList(found.value);
+    emit candidatesChanged();
+    if (generation == generation_) setState(QStringLiteral("results"));
+  });
 }
 
 void SaveWizardController::cancel() {
-  cancelled_.store(true);
+  scanStop_.request_stop();
   ++generation_;
 
   const bool hadGame = !gameId_.isEmpty();
@@ -360,7 +332,8 @@ void SaveWizardController::cancel() {
   }
 }
 
-void SaveWizardController::saveSelection(const QVariantList& selectedPaths) {
+void SaveWizardController::saveSelection(const QVariantList& selectedPaths,
+                                         bool manual) {
   if (app_ == nullptr || gameId_.isEmpty()) {
     fail(QStringLiteral("请先选择游戏。"));
     return;
@@ -398,36 +371,32 @@ void SaveWizardController::saveSelection(const QVariantList& selectedPaths) {
   requested.reserve(static_cast<qsizetype>(paths.size()));
   for (const QString& path : paths) requested.append(path);
 
-  app_->setSavePaths(gameId_, requested);
-
-  // setSavePaths returns void and reports failures through App.errorOccurred;
-  // confirm the persisted entry before declaring success.
-  const QVariantMap details = app_->gameDetails(gameId_);
-  const QVariantList saved =
-      details.value(QStringLiteral("savePaths")).toList();
-  bool persisted = saved.size() == paths.size();
-  if (persisted) {
-    for (qsizetype i = 0; i < paths.size(); ++i) {
-      const QVariantMap entry = saved.at(i).toMap();
-      if (entry.value(QStringLiteral("path")).toString() != paths.at(i)) {
-        persisted = false;
-        break;
-      }
-      if (entry.value(QStringLiteral("primary")).toBool() != (i == 0)) {
-        persisted = false;
-        break;
-      }
-    }
-  }
-  if (!persisted) {
-    fail(QStringLiteral("保存存档路径失败，请重试。"));
+  // An identical old value cannot prove this write succeeded. Leave the
+  // selection intact so the user can retry after a pending backup finishes.
+  if (!app_->setSavePaths(gameId_, requested)) {
+    emit failed(QStringLiteral("存档路径未保存，请稍后重试。"));
     return;
   }
+
+  // Record the visible ranks after persistence. Manual fallback never counts
+  // as a candidate choice, even if the user picked the same directory.
+  QStringList ranks;
+  if (!manual && state_ == QStringLiteral("results")) {
+    for (qsizetype i = 0; i < candidates_.size(); ++i) {
+      if (paths.contains(candidates_.at(i).toMap().value("path").toString()))
+        ranks.append(QString::number(i + 1));
+    }
+  }
+  const auto source = ranks.empty() ? "manual" :
+                      (externalObservation_ ? "external" : "launcher");
+  Logger::info("Save selection: game=" + gameId_.toStdString() +
+               " source=" + source + " offered=" + std::to_string(candidates_.size()) +
+               " ranks=" + (ranks.empty() ? "-" : ranks.join(',').toStdString()));
 
   // The selection is stored; stop any still-pending watcher/analysis callback
   // from replacing the saved state. A running game is left untouched and its
   // watcher thread still releases the job handle after it exits.
-  cancelled_.store(true);
+  scanStop_.request_stop();
   ++generation_;
   snapshot_.reset();
   setState(QStringLiteral("saved"));

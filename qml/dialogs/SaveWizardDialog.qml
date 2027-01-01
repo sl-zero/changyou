@@ -15,7 +15,9 @@ SoftDialog {
     id: dialog
 
     width: Math.min(760, Overlay.overlay ? Overlay.overlay.width - 64 : 760)
-    height: Math.min(700, Overlay.overlay ? Overlay.overlay.height - 48 : 700)
+    readonly property int formHeight: candidateList.visible ? 700
+        : Math.min(700, (mode === "auto" && manualVisible ? 518 : 366) + (manualVisible ? manualModel.count * 40 : 0))
+    height: Math.min(formHeight, Overlay.overlay ? Overlay.overlay.height - 48 : formHeight)
     title: qsTr("定位存档")
 
     property string gameId: ""
@@ -45,6 +47,11 @@ SoftDialog {
     readonly property bool manualVisible: mode === "manual"
         || SaveWizard.state === "error"
         || (SaveWizard.state === "results" && candidateModel.count === 0)
+
+    readonly property int selectionCount: {
+        selectionRevision
+        return manualVisible ? manualModel.count : selectedAutoPaths().length
+    }
 
     function openFor(id) {
         gameId = id
@@ -85,7 +92,6 @@ SoftDialog {
     function populateCandidates() {
         const list = SaveWizard.candidates ? SaveWizard.candidates : []
         candidateModel.clear()
-        let firstSession = -1
         for (var i = 0; i < list.length; ++i) {
             const candidate = list[i]
             // Normalize the C++ QStringList into plain strings. ListModel does
@@ -98,24 +104,16 @@ SoftDialog {
                     evidence.push(String(candidate.evidence[e]))
                 }
             }
-            const sessionChanged =
-                candidate.createdDuringSession === true
-                || candidate.modifiedDuringSession === true
-            if (firstSession < 0 && sessionChanged) firstSession = i
             candidateModel.append({
                 "path": String(candidate.path),
                 "dirName": candidate.dirName ? String(candidate.dirName) : "",
                 "score": Number(candidate.score) || 0,
                 "fileCount": Number(candidate.fileCount) || 0,
                 "evidenceText": evidence.join("\u001f"),
-                "sessionChanged": sessionChanged,
-                // Only a location written during this session may be
-                // pre-selected; the first checked row is always primary.
+                // A directory event cannot identify the writer. Only an
+                // explicit user choice may become a configured save root.
                 "selected": false
             })
-        }
-        if (firstSession >= 0) {
-            candidateModel.setProperty(firstSession, "selected", true)
         }
         selectionRevision++
     }
@@ -128,6 +126,7 @@ SoftDialog {
     }
 
     function toggleCandidate(index, checked) {
+        errorText = ""
         candidateModel.setProperty(index, "selected", checked)
         selectionRevision++
     }
@@ -142,11 +141,15 @@ SoftDialog {
     }
 
     function addManualFolder(url) {
-        const path = pathFromUrl(url)
+        const path = App.localPath(url)
         if (path.length === 0) return
         for (var i = 0; i < manualModel.count; ++i) {
-            if (String(manualModel.get(i).path) === path) return
+            if (App.sameSaveFolder(manualModel.get(i).path, path)) {
+                errorText = qsTr("已经添加过这个文件夹。")
+                return
+            }
         }
+        errorText = ""
         manualModel.append({
             "path": path,
             "primary": manualModel.count === 0
@@ -155,6 +158,7 @@ SoftDialog {
     }
 
     function removeManualFolder(index) {
+        errorText = ""
         manualModel.remove(index)
         for (var i = 0; i < manualModel.count; ++i) {
             manualModel.setProperty(i, "primary", i === 0)
@@ -171,43 +175,18 @@ SoftDialog {
     }
 
     function canSave() {
-        // The manual list is usable whenever the manual section is visible,
-        // including the error and empty-auto-result fallbacks.
-        if (manualVisible && manualModel.count > 0) return true
-        if (mode === "manual") return manualModel.count > 0
-        if (SaveWizard.state !== "results") return false
-        return primaryIndex >= 0
+        if (manualVisible) return manualModel.count > 0
+        return SaveWizard.state === "results" && primaryIndex >= 0
     }
 
     function save() {
-        let paths = []
-        if (mode === "manual") {
-            paths = manualPaths()
-        } else {
-            paths = selectedAutoPaths()
-            // Manual fallback: results were empty but the user added folders.
-            if (paths.length === 0) paths = manualPaths()
-        }
+        const paths = manualVisible ? manualPaths() : selectedAutoPaths()
         if (paths.length === 0) {
             errorText = qsTr("请至少选择一个存档文件夹。")
             return
         }
         errorText = ""
-        SaveWizard.saveSelection(paths)
-    }
-
-    function pathFromUrl(url) {
-        var text = String(url)
-        if (text.indexOf("file:///") === 0) {
-            text = text.substring(8)
-            try {
-                return decodeURIComponent(text)
-            } catch (error) {
-                return text
-            }
-        }
-        if (text.indexOf("file://") === 0) text = text.substring(7)
-        return text
+        SaveWizard.saveSelection(paths, manualVisible)
     }
 
     FolderDialog {
@@ -241,26 +220,22 @@ SoftDialog {
         }
     }
 
-    contentItem: ScrollView {
+    contentItem: FormScroll {
         id: contentScroll
-        clip: true
-        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-        ScrollBar.vertical: SoftScrollBar {
-            parent: contentScroll
-            x: contentScroll.mirrored ? 0 : contentScroll.width - width
-            y: contentScroll.topPadding
-            height: contentScroll.availableHeight
-            policy: ScrollBar.AsNeeded
-        }
 
         ColumnLayout {
             width: contentScroll.availableWidth
+            // Keep the ranked list inside the outer viewport. A second
+            // scroll offset would otherwise hide the last checkbox.
+            height: candidateList.visible
+                ? Math.max(implicitHeight, contentScroll.availableHeight)
+                : implicitHeight
             spacing: 10
 
-            Text {
+            HintText {
                 Layout.fillWidth: true
                 text: dialog.gameName.length > 0
-                    ? qsTr("为「%1」定位存档").arg(dialog.gameName)
+                    ? dialog.gameName
                     : qsTr("定位存档")
                 color: Theme.text
                 font.family: Theme.displayFamily
@@ -271,6 +246,7 @@ SoftDialog {
 
             RowLayout {
                 Layout.fillWidth: true
+                Layout.fillHeight: false
                 spacing: 8
 
                 SoftButton {
@@ -280,6 +256,7 @@ SoftDialog {
                 }
 
                 SoftButton {
+                    objectName: "manualSaveTab"
                     text: qsTr("手动指定")
                     highlighted: dialog.mode === "manual"
                     onClicked: dialog.switchToManual()
@@ -291,6 +268,7 @@ SoftDialog {
             // ---- Auto flow -------------------------------------------
             ColumnLayout {
                 Layout.fillWidth: true
+                Layout.fillHeight: candidateList.visible
                 visible: dialog.mode === "auto"
                 spacing: 10
 
@@ -298,12 +276,13 @@ SoftDialog {
                     Layout.fillWidth: true
                     implicitHeight: autoStatus.implicitHeight + 24
                     radius: 12
-                    color: "#FFFFFF"
+                    color: Theme.panelBg
                     border.width: 1
-                    border.color: "#1A000000"
+                    border.color: Theme.divider
 
                     Text {
                         id: autoStatus
+                        textFormat: Text.PlainText
                         anchors.fill: parent
                         anchors.margins: 12
                         text: {
@@ -312,10 +291,10 @@ SoftDialog {
                                 return qsTr("正在记录当前存档目录的初始状态…")
                             }
                             if (state === "ready") {
-                                return qsTr("请点击“启动游戏”，进入游戏并实际保存一次，然后退出游戏。退出后会自动分析存档位置。")
+                                return qsTr("从畅游启动游戏，在游戏内保存一次并正常退出。分析结束后，请核对并勾选真正写入的存档目录。")
                             }
                             if (state === "waiting") {
-                                return qsTr("游戏运行中：请进入游戏并实际保存一次，然后退出。退出后会自动分析；也可以点击“我已完成”立即分析。")
+                                return qsTr("游戏运行中。请实际保存一次，再正常退出游戏，畅游会自动分析。已退出但未开始分析时，可点击“我已完成”。")
                             }
                             if (state === "analyzing") {
                                 return qsTr("正在分析可能的存档位置…")
@@ -324,7 +303,7 @@ SoftDialog {
                                 if (candidateModel.count === 0) {
                                     return qsTr("没有找到可能的存档位置。请手动指定存档文件夹。")
                                 }
-                                return qsTr("找到 %1 个可能的存档位置，勾选后保存。")
+                                return qsTr("找到 %1 个候选目录。请核对路径和写入依据后勾选，排名最靠前的已选目录为主存档。")
                                     .arg(candidateModel.count)
                             }
                             if (state === "error") {
@@ -344,6 +323,7 @@ SoftDialog {
 
                 RowLayout {
                     Layout.fillWidth: true
+                    Layout.fillHeight: false
                     spacing: 8
 
                     BusyIndicator {
@@ -364,6 +344,13 @@ SoftDialog {
                     }
 
                     SoftButton {
+                        objectName: "analyzeExternal"
+                        text: qsTr("分析外部存档")
+                        visible: SaveWizard.state === "ready"
+                        onClicked: SaveWizard.finishAndAnalyze()
+                    }
+
+                    SoftButton {
                         text: qsTr("我已完成")
                         visible: SaveWizard.state === "waiting"
                         onClicked: SaveWizard.finishAndAnalyze()
@@ -378,12 +365,16 @@ SoftDialog {
 
                     Item { Layout.fillWidth: true }
 
-                    SoftButton {
-                        text: qsTr("手动指定存档文件夹…")
-                        flat: true
-                        visible: dialog.mode === "auto"
-                        onClicked: dialog.switchToManual()
-                    }
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    visible: SaveWizard.state === "ready"
+                    text: qsTr("从 Steam 等外部启动时，请保持本页打开。存档并退出后再点“分析外部存档”。外部启动不计时，也不会自动备份。")
+                    color: Theme.textSecondary
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontCaption
+                    wrapMode: Text.Wrap
                 }
 
                 Text {
@@ -399,9 +390,11 @@ SoftDialog {
 
                 ListView {
                     id: candidateList
+                    objectName: "save-candidates"
                     Layout.fillWidth: true
-                    Layout.preferredHeight: Math.min(320,
-                        Math.max(96, candidateModel.count * 92))
+                    Layout.fillHeight: true
+                    Layout.minimumHeight: 96
+                    Layout.preferredHeight: 96
                     visible: SaveWizard.state === "results"
                         && candidateModel.count > 0
                     clip: true
@@ -428,14 +421,12 @@ SoftDialog {
                                 ? evidenceText.split("\u001f")
                                 : []
 
-                        width: ListView.view.width
+                        width: ListView.view.width - (candidateList.contentHeight > candidateList.height ? 12 : 0)
                         implicitHeight: 86
                         radius: 10
-                        color: candidateCard.selected ? Theme.accentSoft : Theme.surfaceStrong
+                        color: candidateCard.selected ? Theme.selectedBg : Theme.panelBg
                         border.width: 1
-                        border.color: candidateCard.selected
-                            ? Theme.accent
-                            : "#1A000000"
+                        border.color: candidateCard.selected ? Theme.accentStrong : Theme.divider
 
                         RowLayout {
                             anchors.fill: parent
@@ -443,6 +434,9 @@ SoftDialog {
                             spacing: 10
 
                             SoftCheckBox {
+                                objectName: "saveChoice" + candidateCard.index
+                                Accessible.name: qsTr("选择第 %1 个存档位置，%2")
+                                    .arg(candidateCard.index + 1).arg(candidateCard.path)
                                 checked: candidateCard.selected
                                 onClicked: dialog.toggleCandidate(
                                     candidateCard.index, checked)
@@ -456,6 +450,17 @@ SoftDialog {
                                     spacing: 6
 
                                     Text {
+                                        text: qsTr("第 %1 位").arg(candidateCard.index + 1)
+                                        color: Theme.accentStrong
+                                        font.pixelSize: Theme.fontCaption
+                                        font.bold: true
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
+                                        elide: Text.ElideMiddle
+                                        textFormat: Text.PlainText
                                         text: candidateCard.dirName.length > 0
                                             ? candidateCard.dirName
                                             : qsTr("存档目录")
@@ -483,8 +488,6 @@ SoftDialog {
                                         }
                                     }
 
-                                    Item { Layout.fillWidth: true }
-
                                     Text {
                                         text: qsTr("%1 个文件")
                                             .arg(candidateCard.fileCount)
@@ -493,7 +496,7 @@ SoftDialog {
                                     }
                                 }
 
-                                Text {
+                                HintText {
                                     Layout.fillWidth: true
                                     text: candidateCard.path
                                     color: Theme.textSecondary
@@ -564,7 +567,7 @@ SoftDialog {
 
                 Text {
                     Layout.fillWidth: true
-                    text: qsTr("选择游戏实际保存存档的文件夹；第一个选中的为主存档。")
+                    text: qsTr("只添加实际存放存档的文件夹，避免选择整个游戏目录。第一项为主存档。")
                     color: Theme.textSecondary
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontCaption
@@ -606,9 +609,9 @@ SoftDialog {
                             Layout.fillWidth: true
                             implicitHeight: 36
                             radius: 8
-                            color: "#FFFFFF"
+                            color: Theme.panelBg
                             border.width: 1
-                            border.color: "#14000000"
+                            border.color: Theme.divider
 
                             RowLayout {
                                 anchors.fill: parent
@@ -621,14 +624,14 @@ SoftDialog {
                                         ? qsTr("主")
                                         : qsTr("%1").arg(manualRow.index + 1)
                                     color: manualRow.primary
-                                        ? Theme.accent
+                                        ? Theme.accentStrong
                                         : Theme.textSecondary
                                     font.pixelSize: Theme.fontSmall
                                     font.bold: true
                                     Layout.preferredWidth: 24
                                 }
 
-                                Text {
+                                HintText {
                                     Layout.fillWidth: true
                                     text: manualRow.path
                                     color: Theme.text
@@ -638,6 +641,7 @@ SoftDialog {
 
                                 SoftButton {
                                     text: qsTr("移除")
+                                    destructive: true
                                     implicitHeight: 26
                                     font.pixelSize: Theme.fontSmall
                                     onClicked: dialog.removeManualFolder(
@@ -649,18 +653,8 @@ SoftDialog {
                 }
             }
 
-            Text {
-                Layout.fillWidth: true
-                visible: dialog.mode === "auto"
-                    && SaveWizard.state !== "error"
-                    && dialog.errorText.length > 0
-                text: dialog.errorText
-                color: Theme.dangerText
-                font.pixelSize: Theme.fontCaption
-                wrapMode: Text.Wrap
-            }
-
             Item {
+                visible: !candidateList.visible
                 Layout.preferredHeight: 4
             }
         }
@@ -674,9 +668,22 @@ SoftDialog {
             onClicked: dialog.close()
         }
 
-        Item { Layout.fillWidth: true }
+        DialogNotice {
+            id: notice
+            text: dialog.mode === "manual" || SaveWizard.state !== "error" ? dialog.errorText : ""
+        }
+
+        HintText {
+            Layout.fillWidth: true
+            visible: !notice.visible
+            color: dialog.selectionCount > 0 ? Theme.accentStrong : Theme.textSecondary
+            text: dialog.manualVisible || candidateList.visible
+                ? qsTr("已选 %1 个目录").arg(dialog.selectionCount) : ""
+        }
 
         SoftButton {
+            objectName: "confirmSavePaths"
+            visible: dialog.manualVisible || candidateList.visible
             text: qsTr("保存")
             highlighted: true
             enabled: dialog.canSave()

@@ -18,11 +18,17 @@
 
 #include "app/AppController.h"
 #include "app/BackupController.h"
+#include "app/QmlBindings.h"
 #include "app/SaveWizardController.h"
 
 #ifdef CHANGYOU_UI_SMOKE
 #include "ThemeSmoke.h"
 #include "SessionSmoke.h"
+#include "InteractionSmoke.h"
+#include "MotionSmoke.h"
+#include "InteractionCapture.h"
+#include "PageSmoke.h"
+#include "ModelSmoke.h"
 #endif
 
 namespace {
@@ -80,6 +86,19 @@ int main(int argc, char** argv) {
   QQuickStyle::setStyle(QStringLiteral("Basic"));
 
 #ifdef CHANGYOU_UI_SMOKE
+  if (app.arguments().contains("--library-smoke")) return runInteractionSmoke(interaction::library, 1);
+  if (app.arguments().contains("--discovery-smoke")) return runInteractionSmoke(interaction::discovery, 0);
+  if (app.arguments().contains("--hero-smoke")) return runInteractionSmoke(interaction::hero, 2, true);
+  if (app.arguments().contains("--navigation-smoke")) return runInteractionSmoke(interaction::navigation, 12);
+  if (app.arguments().contains("--sidebar-smoke")) return runInteractionSmoke(interaction::sidebar, 2);
+  if (app.arguments().contains("--theme-smoke")) return runInteractionSmoke(interaction::theme, 2);
+  if (app.arguments().contains("--model-smoke")) return runInteractionSmoke(interaction::model, 2, true);
+  if (app.arguments().contains("--compact-smoke")) return runInteractionSmoke(interaction::compactPages, 2, true);
+  if (app.arguments().contains("--pages-smoke")) return runInteractionSmoke(interaction::pages, 2, true);
+  if (app.arguments().contains("--tour-smoke")) return runInteractionSmoke(interaction::captureTour, 6, true);
+  if (app.arguments().contains("--listing-smoke")) return runListingSmoke();
+  if (app.arguments().contains("--queue-smoke")) return runQueueSmoke();
+  if (app.arguments().contains("--rollback-smoke")) return runRollbackSmoke();
   if (app.arguments().contains("--session-smoke")) return runSessionSmoke();
 #endif
 
@@ -90,9 +109,7 @@ int main(int argc, char** argv) {
   cy::SaveWizardController saveWizard(&controller);
   cy::BackupController backup(&controller);
   QQmlApplicationEngine engine;
-  engine.rootContext()->setContextProperty("App", &controller);
-  engine.rootContext()->setContextProperty("SaveWizard", &saveWizard);
-  engine.rootContext()->setContextProperty("Backup", &backup);
+  cy::bindControllers(engine, controller, saveWizard, backup);
 
   const cy::VoidResult initialized = controller.initialize();
   if (!initialized.ok) {

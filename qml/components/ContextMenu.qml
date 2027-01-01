@@ -1,5 +1,6 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
-import QtQuick.Controls
 import ChangYou
 
 // Library card context menu. Game and save folders open in Explorer; the
@@ -22,6 +23,15 @@ SoftMenu {
     signal locateSaveRequested(string gameId)
     // Opens BackupDialog with a restore preselected from the submenu.
     signal restoreRequested(string gameId, string backupId)
+
+    // Refreshing replaces the submenu delegates immediately. Dismiss the
+    // menu chain before that happens so the modal owns keyboard focus.
+    function showBackups(backupId) {
+        const id = root.gameId
+        if (restoreMenu.visible) restoreMenu.dismiss()
+        if (root.visible) root.dismiss()
+        root.restoreRequested(id, backupId)
+    }
 
     function formatBackupSize(bytes) {
         const value = Math.max(0, Number(bytes) || 0)
@@ -189,13 +199,14 @@ SoftMenu {
         onClicked: App.openGameFolder(root.gameId)
     }
 
-    // Immediate backup per the brief; controller refusals (running, no save
-    // paths) arrive through Backup.failed and Main's toast.
     SoftMenuItem {
         id: backupAnchorItem
-        text: qsTr("备份存档")
-        enabled: root.gameId.length > 0 && !Backup.busy && !root.details.running
-        onClicked: Backup.createBackup(root.gameId)
+        text: root.savePaths.length > 0 ? qsTr("备份存档") : qsTr("备份管理…")
+        enabled: root.gameId.length > 0 && !Backup.busy && !Backup.loading && !root.details.running
+        onClicked: {
+            if (root.savePaths.length > 0) Backup.createBackup(root.gameId)
+            else root.showBackups("")
+        }
     }
 
     // Nested menu refreshed from Backup each time it opens. A Repeater keeps
@@ -203,34 +214,45 @@ SoftMenu {
     // behind (invisible items still occupy a row in a Menu).
     SoftMenu {
         id: restoreMenu
+        objectName: "restore-menu"
         title: qsTr("还原存档")
         enabled: root.gameId.length > 0 && !Backup.busy
         minimumWidth: 360
 
-        onOpenedChanged: {
-            if (opened && root.gameId.length > 0) Backup.refresh(root.gameId)
+        onAboutToShow: {
+            if (root.gameId.length > 0) Backup.refresh(root.gameId)
         }
 
         Repeater {
-            model: Backup.backups
+            // Keep the submenu short. The full list is virtualized in BackupDialog.
+            // The clicked MenuItem must survive the menu's own dismissal.
+            model: Backup.loading ? [] : Backup.backups.slice(0, 8)
 
             SoftMenuItem {
                 required property var modelData
+                required property int index
+                objectName: "restore-option-" + index
 
                 text: root.formatBackup(modelData)
                 enabled: !root.details.running
-                onClicked: root.restoreRequested(root.gameId,
-                    String(modelData.id))
+                onClicked: root.showBackups(String(modelData.id))
             }
         }
 
         Repeater {
-            model: Backup.backups.length === 0 ? 1 : 0
+            model: Backup.loading || Backup.backups.length === 0 ? 1 : 0
 
             SoftMenuItem {
-                text: qsTr("暂无备份")
+                text: Backup.loading ? qsTr("正在读取备份…")
+                    : Backup.listNotice ? qsTr("无法读取，请打开备份管理") : qsTr("暂无备份")
                 enabled: false
             }
+        }
+
+        SoftMenuItem {
+            objectName: "manage-backups"
+            text: qsTr("管理全部备份…")
+            onClicked: root.showBackups("")
         }
     }
 

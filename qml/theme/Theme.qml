@@ -4,32 +4,51 @@ import QtQuick
 // Central design tokens for color, type, shape, and motion. Keep all QML views on
 // these values so color, type, shape and motion stay consistent.
 QtObject {
+    id: theme
     // Set by Main.qml from App.reducedMotion. Keeping it as a property on the
     // singleton (rather than reading the App context property here) keeps the
     // theme independent of the engine's root context.
     property bool reducedMotion: false
 
-    // Set by Main.qml from App.blueAccent. Switching only changes the palette
-    // tokens below; all controls already consume these names.
+    // Keep a single reversible transition for all opaque palette tokens.
+    // Main enables motion after applying the persisted choice on startup.
     property bool blueAccent: false
+    property bool transitionsEnabled: false
+    readonly property int sceneMs: reducedMotion ? 140 : 360
+    property real rainMix: blueAccent ? 1 : 0
+    // Do not start a second hover animation on every palette frame.
+    readonly property bool animateControls: transitionsEnabled && !sceneTransition.running
+        && !reducedMotion
+    Behavior on rainMix {
+        enabled: theme.transitionsEnabled
+        NumberAnimation {
+            id: sceneTransition
+            duration: theme.sceneMs
+            easing.type: Easing.InOutSine
+        }
+    }
+
+    function tone(sunset: color, rain: color): color {
+        return Qt.tint(sunset, Qt.alpha(rain, rainMix))
+    }
 
     // Warm window light and cool rain share the same semantic roles.
-    readonly property color bgTop: blueAccent ? "#F3FAFF" : "#FFFAF5"
-    readonly property color bgMid: blueAccent ? "#E4F0FC" : "#FFF1EF"
-    readonly property color bgBottom: blueAccent ? "#D9E5F6" : "#F8E5EC"
-    readonly property color accent: blueAccent ? "#6098D4" : "#E58198"
-    readonly property color text: blueAccent ? "#172F50" : "#412437"
-    readonly property color textSecondary: blueAccent ? "#405B78" : "#69495C"
-    readonly property color textMuted: blueAccent ? "#526986" : "#805F6E"
+    readonly property color bgTop: tone("#FFFAF5", "#F3FAFF")
+    readonly property color bgMid: tone("#FFF1EF", "#E4F0FC")
+    readonly property color bgBottom: tone("#F8E5EC", "#D9E5F6")
+    readonly property color accent: tone("#E58198", "#6098D4")
+    readonly property color text: tone("#412437", "#172F50")
+    readonly property color textSecondary: tone("#69495C", "#405B78")
+    readonly property color textMuted: tone("#805F6E", "#526986")
     readonly property color cardBg: Qt.rgba(1, 1, 1, 0.84)
-    readonly property color divider: blueAccent ? "#CDDEEE" : "#F0D7DD"
+    readonly property color divider: tone("#F0D7DD", "#CDDEEE")
     readonly property color dividerSoft: Qt.alpha(divider, 0.74)
     readonly property color success: "#5CC8A1"
     // Darker fill for white-on-danger badges. White on the old pastel danger
     // (#F07A7A) was only about 2.5:1; #C0392B reaches 5.9:1.
     readonly property color dangerText: "#C0392B"
     readonly property color dangerBadge: dangerText
-    readonly property color successText: "#2E8B6D"
+    readonly property color successText: "#226F57"
     readonly property color warningText: "#A35F00"
     readonly property color white: "#FFFFFF"
 
@@ -38,8 +57,10 @@ QtObject {
     readonly property color sidebarBg: Qt.rgba(1, 1, 1, 0.54)
     readonly property color surface: Qt.rgba(1, 1, 1, 0.55)
     readonly property color surfaceStrong: Qt.rgba(1, 1, 1, 0.78)
-    readonly property color dialogBg: blueAccent ? "#F5FAFF" : "#FFF9F7"
-    readonly property color accentSoft: blueAccent ? "#D6E8FC" : "#FCE0E6"
+    readonly property color panelBg: tone("#FFFEFD", "#FCFEFF")
+    readonly property color selectedBg: tone("#FDECF0", "#E6F1FF")
+    readonly property color dialogBg: tone("#FFF9F7", "#F5FAFF")
+    readonly property color accentSoft: tone("#FCE0E6", "#D6E8FC")
     readonly property color neutralHover: Qt.rgba(1, 1, 1, 0.46)
     readonly property color windowBorder: Qt.rgba(58 / 255, 63 / 255, 88 / 255, 0.10)
     readonly property color toastBg: Qt.rgba(27 / 255, 34 / 255, 48 / 255, 0.90)
@@ -48,9 +69,9 @@ QtObject {
     // Filled-button states and the translucent controls drawn over hero art.
     // White text needs at least 4.5:1; the pastel accent is only ~2.1:1, so
     // filled primary buttons use the darker accent family below.
-    readonly property color accentStrong: blueAccent ? "#285C97" : "#AB365D"
-    readonly property color accentStrongHover: blueAccent ? "#1E4C83" : "#912B4E"
-    readonly property color accentStrongPressed: blueAccent ? "#173D70" : "#792242"
+    readonly property color accentStrong: tone("#AB365D", "#285C97")
+    readonly property color accentStrongHover: tone("#912B4E", "#1E4C83")
+    readonly property color accentStrongPressed: tone("#792242", "#173D70")
     readonly property color accentDisabledFill: Qt.rgba(1, 1, 1, 0.18)
     readonly property color onAccentDisabledText: Qt.rgba(1, 1, 1, 0.62)
     readonly property color onDarkSecondary: Qt.rgba(1, 1, 1, 0.92)
@@ -98,9 +119,8 @@ QtObject {
     readonly property int radiusNav: 10
     readonly property int radiusHero: 20
     readonly property int radiusSmall: 8
-    // With Windows animations disabled, colour/hover transitions become
-    // instant and the hero drops its positional rise. Opacity fades keep a
-    // short duration so state changes stay legible ("fade only").
+    // Reduced motion removes hover and position animations, keeping only
+    // brief crossfades for page and theme changes.
     readonly property int animMs: reducedMotion ? 160 : 240
     readonly property int hoverMs: reducedMotion ? 0 : 120
 
@@ -110,9 +130,8 @@ QtObject {
     readonly property string emptyLibraryArt: "qrc:/assets/images/empty-library.webp"
     // The default page follows the accent theme: sunset for sakura pink,
     // rainy blue hour for light blue.
-    readonly property string defaultPageArt: blueAccent
-        ? "qrc:/assets/images/default-page-blue.webp"
-        : "qrc:/assets/images/default-page-pink.webp"
+    readonly property url sunsetArt: "qrc:/assets/images/default-page-pink.webp"
+    readonly property url rainArt: "qrc:/assets/images/default-page-blue.webp"
 
     // Six pastel fallback covers. Each game without its own cover picks one
     // deterministically from the FNV-1a hash of its id, so cards keep a stable

@@ -10,6 +10,14 @@ RadioButton {
     font.family: Theme.fontFamily
     font.pixelSize: Theme.fontCaption
 
+    hoverEnabled: true
+    background: Rectangle {
+        radius: 6
+        color: control.hovered && control.enabled ? Theme.selectedBg : "transparent"
+        border.width: control.visualFocus ? 2 : 0
+        border.color: Theme.accentStrong
+    }
+
     indicator: Rectangle {
         implicitWidth: 18
         implicitHeight: 18

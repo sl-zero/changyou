@@ -18,6 +18,6 @@ ScrollBar {
     contentItem: Rectangle {
         radius: width / 2
         color: control.pressed ? Theme.textMuted : Theme.divider
-        opacity: control.active ? 1.0 : 0.5
+        opacity: control.size >= 1 ? 0 : (control.active ? 1.0 : 0.7)
     }
 }

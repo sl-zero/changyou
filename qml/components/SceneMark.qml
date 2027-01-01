@@ -4,7 +4,7 @@ import ChangYou
 // Small stationary scene ornaments. Only repaint on palette or size changes.
 Canvas {
     id: mark
-    property bool rain: Theme.blueAccent
+    property bool rain: Theme.rainMix >= 0.5
     property color ink: Theme.accentStrong
     implicitWidth: 24
     implicitHeight: 24

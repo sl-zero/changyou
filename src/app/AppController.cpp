@@ -13,8 +13,9 @@
 #include <QDebug>
 #include <QDir>
 #include <QFileInfo>
-#include <QImageReader>
+#include <QGuiApplication>
 #include <QMetaObject>
+#include <QScreen>
 #include <QPointer>
 #include <QStringList>
 #include <QUrl>
@@ -66,6 +67,45 @@ std::filesystem::path toFsPath(const QString& value) {
 }
 
 QString u8(const std::string& text) { return QString::fromStdString(text); }
+
+// Windows path identity for form input. Do not query disk or follow junctions
+// on the GUI thread. BackupService performs the filesystem checks separately.
+QString folderKey(const QString& path) {
+  return QDir::cleanPath(QDir::fromNativeSeparators(path.trimmed())).toCaseFolded();
+}
+
+enum class FolderSource { Wizard, Properties };
+
+Result<std::vector<SavePath>> parseSavePaths(const QVariantList& values, FolderSource source) {
+  using Parsed = Result<std::vector<SavePath>>;
+  const bool wizard = source == FolderSource::Wizard;
+  std::vector<SavePath> paths;
+  paths.reserve(static_cast<std::size_t>(values.size()));
+  QSet<QString> seen;
+  bool hasPrimary = false;
+  for (const auto& value : values) {
+    const bool structured = value.typeId() == QMetaType::QVariantMap;
+    const auto entry = value.toMap();
+    const auto path = (structured ? entry.value("path") : value).toString().trimmed();
+    if (path.isEmpty()) continue;
+    const auto key = folderKey(path);
+    if (seen.contains(key)) return Parsed::failure("存档目录重复，请移除重复项。");
+    seen.insert(key);
+
+    auto label = entry.value("label").toString().trimmed();
+    if (label.isEmpty()) {
+      if (!wizard) label = QStringLiteral("其他");
+      else if (paths.empty()) label = QStringLiteral("主存档");
+      else label = QStringLiteral("存档 %1").arg(paths.size() + 1);
+    }
+    const bool primary = !hasPrimary && (wizard || entry.value("primary").toBool());
+    paths.push_back({path.toStdString(), label.toStdString(), primary});
+    hasPrimary |= primary;
+  }
+  if (wizard && paths.empty()) return Parsed::failure("请至少选择一个存档文件夹。");
+  if (!paths.empty() && !hasPrimary) paths.front().primary = true;
+  return Parsed::success(std::move(paths));
+}
 
 // ShellExecuteW passes the parameter string through almost verbatim, which is
 // what explorer's /select switch needs: QProcess would re-quote the embedded
@@ -168,7 +208,12 @@ AppController::AppController(QObject* parent)
       model_(std::make_unique<GameListModel>(dataDir_)),
       reducedMotion_(readReducedMotionSetting()) {}
 
-AppController::~AppController() { persistSettings(); }
+AppController::~AppController() {
+  // Stop polling before QObject teardown. Closing the job keeps games alive.
+  for (auto& [id, worker] : activeLaunches_) worker.request_stop();
+  activeLaunches_.clear();
+  persistSettings();
+}
 
 VoidResult AppController::initialize() {
   const std::filesystem::path dataDir = toFsPath(dataDir_);
@@ -214,6 +259,12 @@ void AppController::persistSettings() {
     qWarning() << "Saving settings.json failed:" << u8(saved.error);
     Logger::warn("Saving settings.json failed: " + saved.error);
   }
+}
+
+QRect AppController::workAreaAt(int x, int y) const {
+  auto* screen = QGuiApplication::screenAt(QPoint(x, y));
+  if (!screen) screen = QGuiApplication::primaryScreen();
+  return screen ? screen->availableGeometry() : QRect{};
 }
 
 QVariantMap AppController::windowGeometry() const {
@@ -293,6 +344,7 @@ void AppController::clearPin() {
 }
 
 void AppController::leaveLibrary() {
+  if (hero_.mode() != HeroState::Mode::Preview) return;
   hero_.leave();
   emit heroChanged();
 }
@@ -378,18 +430,9 @@ QVariantMap AppController::gameDetails(const QString& id) const {
   // silently wins the full-bleed branch and looks blurry.
   const auto imageDimensions = [&](const char* widthKey, const char* heightKey,
                                    const std::string& relativePath) {
-    int width = 0;
-    int height = 0;
-    if (!relativePath.empty()) {
-      QImageReader reader(QDir(dataDir_).filePath(u8(relativePath)));
-      const QSize size = reader.size();
-      if (size.isValid()) {
-        width = size.width();
-        height = size.height();
-      }
-    }
-    details.insert(QString::fromLatin1(widthKey), width);
-    details.insert(QString::fromLatin1(heightKey), height);
+    const QSize size = model_ ? model_->imageSize(relativePath) : QSize{};
+    details.insert(QString::fromLatin1(widthKey), size.isValid() ? size.width() : 0);
+    details.insert(QString::fromLatin1(heightKey), size.isValid() ? size.height() : 0);
   };
   imageDimensions("coverWidth", "coverHeight", game->coverPath);
   imageDimensions("heroWidth", "heroHeight", game->heroPath);
@@ -414,34 +457,34 @@ Game AppController::gameCopy(const QString& id) const {
   return game != nullptr ? *game : Game{};
 }
 
-void AppController::saveGame(const QVariantMap& data) {
+bool AppController::saveGame(const QVariantMap& data) {
   if (!library_) {
     emit errorOccurred(QStringLiteral("游戏库尚未初始化，请重启应用。"));
-    return;
+    return false;
   }
 
   const QString id = data.value(QStringLiteral("id")).toString();
   if (saveLocks_.contains(id)) {
     emit errorOccurred(QStringLiteral("正在处理此游戏的存档，请稍后再试。"));
-    return;
+    return false;
   }
   const Game* stored = library_->find(id.toUtf8().toStdString());
   if (stored == nullptr) {
     emit errorOccurred(QStringLiteral("找不到该游戏。"));
-    return;
+    return false;
   }
 
   const QString name = data.value(QStringLiteral("name")).toString().trimmed();
   if (name.isEmpty()) {
     emit errorOccurred(QStringLiteral("请填写游戏名称。"));
-    return;
+    return false;
   }
 
   const QString executable =
       data.value(QStringLiteral("executable")).toString().trimmed();
   if (executable.isEmpty()) {
     emit errorOccurred(QStringLiteral("请填写可执行文件路径。"));
-    return;
+    return false;
   }
 
   // Start from the stored entry so counters and timestamps survive edits.
@@ -468,35 +511,13 @@ void AppController::saveGame(const QVariantMap& data) {
       data.value(QStringLiteral("coverPath")).toString().trimmed();
   game.coverPath = newCover.toUtf8().toStdString();
 
-  std::vector<SavePath> savePaths;
-  bool primarySeen = false;
-  const QVariantList rawSavePaths =
-      data.value(QStringLiteral("savePaths")).toList();
-  savePaths.reserve(static_cast<std::size_t>(rawSavePaths.size()));
-  for (const QVariant& value : rawSavePaths) {
-    const QVariantMap entry = value.toMap();
-    SavePath savePath;
-    savePath.path = entry.value(QStringLiteral("path"))
-                        .toString()
-                        .trimmed()
-                        .toUtf8()
-                        .toStdString();
-    if (savePath.path.empty()) continue;
-    savePath.label = entry.value(QStringLiteral("label"))
-                         .toString()
-                         .trimmed()
-                         .toUtf8()
-                         .toStdString();
-    if (savePath.label.empty()) savePath.label = "其他";
-    if (!primarySeen && entry.value(QStringLiteral("primary")).toBool()) {
-      savePath.primary = true;
-      primarySeen = true;
-    }
-    savePaths.push_back(std::move(savePath));
+  auto parsed = parseSavePaths(data.value(QStringLiteral("savePaths")).toList(),
+                               FolderSource::Properties);
+  if (!parsed.ok) {
+    emit errorOccurred(u8(parsed.error));
+    return false;
   }
-  // Exactly one primary entry when paths exist.
-  if (!savePaths.empty() && !primarySeen) savePaths.front().primary = true;
-  game.savePaths = std::move(savePaths);
+  game.savePaths = std::move(parsed.value);
 
   if (executableChanged) {
     game.missing = !QFileInfo(executable).isFile();
@@ -514,6 +535,7 @@ void AppController::saveGame(const QVariantMap& data) {
       if (hero.ok) {
         game.heroPath = hero.value;
       } else {
+        game.heroPath.clear();
         qWarning() << "Hero generation failed:" << u8(hero.error);
         Logger::warn("Hero generation failed: " + hero.error);
       }
@@ -526,7 +548,7 @@ void AppController::saveGame(const QVariantMap& data) {
     Logger::warn("Saving game properties failed: " + updated.error);
     emit errorOccurred(
         QStringLiteral("保存修改失败：%1").arg(u8(updated.error)));
-    return;
+    return false;
   }
 
   model_->refreshGame(game);
@@ -534,6 +556,7 @@ void AppController::saveGame(const QVariantMap& data) {
   emit libraryChanged();
   emit countsChanged();
   Logger::info("Updated game " + game.id);
+  return true;
 }
 
 void AppController::removeGame(const QString& id) {
@@ -551,8 +574,7 @@ void AppController::removeGame(const QString& id) {
     emit errorOccurred(QStringLiteral("找不到该游戏。"));
     return;
   }
-  // Reject both launch paths: activeLaunches_ covers normal launches and the
-  // model's running set covers games started by the save wizard.
+  // Preserve a game entry while its process tree is active.
   if (activeLaunches_.contains(id) ||
       (model_ != nullptr && model_->isRunning(id))) {
     emit errorOccurred(QStringLiteral("该游戏正在运行中，请先结束游戏。"));
@@ -641,74 +663,45 @@ void AppController::setSortMode(const QString& mode) {
   }
 }
 
-void AppController::setSavePaths(const QString& id, const QVariantList& paths) {
+bool AppController::setSavePaths(const QString& id, const QVariantList& paths) {
   if (saveLocks_.contains(id)) {
     emit errorOccurred(QStringLiteral("正在处理此游戏的存档，请稍后再试。"));
-    return;
+    return false;
   }
   if (!library_) {
     emit errorOccurred(QStringLiteral("游戏库尚未初始化，请重启应用。"));
-    return;
+    return false;
   }
 
   const std::string gameId = id.toUtf8().toStdString();
   const Game* stored = library_->find(gameId);
   if (stored == nullptr) {
     emit errorOccurred(QStringLiteral("找不到该游戏。"));
-    return;
+    return false;
   }
 
-  std::vector<SavePath> savePaths;
-  savePaths.reserve(static_cast<std::size_t>(paths.size()));
-  bool primarySeen = false;
-  for (const QVariant& value : paths) {
-    QString path;
-    QString label;
-    if (value.typeId() == QMetaType::QVariantMap) {
-      const QVariantMap entry = value.toMap();
-      path = entry.value(QStringLiteral("path")).toString().trimmed();
-      label = entry.value(QStringLiteral("label")).toString().trimmed();
-    } else {
-      path = value.toString().trimmed();
-    }
-    if (path.isEmpty()) continue;
-
-    SavePath savePath;
-    savePath.path = path.toUtf8().toStdString();
-    if (label.isEmpty()) {
-      label = savePaths.empty()
-                  ? QStringLiteral("主存档")
-                  : QStringLiteral("存档 %1").arg(savePaths.size() + 1);
-    }
-    savePath.label = label.toUtf8().toStdString();
-    // Order defines the primary entry: the first non-empty path wins.
-    if (!primarySeen) {
-      savePath.primary = true;
-      primarySeen = true;
-    }
-    savePaths.push_back(std::move(savePath));
-  }
-
-  if (savePaths.empty()) {
-    emit errorOccurred(QStringLiteral("请至少选择一个存档文件夹。"));
-    return;
+  auto parsed = parseSavePaths(paths, FolderSource::Wizard);
+  if (!parsed.ok) {
+    emit errorOccurred(u8(parsed.error));
+    return false;
   }
 
   Game game = *stored;
-  game.savePaths = std::move(savePaths);
+  game.savePaths = std::move(parsed.value);
   const VoidResult updated = library_->updateGame(game);
   if (!updated.ok) {
     qWarning() << "Saving save paths failed:" << u8(updated.error);
     Logger::warn("Saving save paths failed: " + updated.error);
     emit errorOccurred(
         QStringLiteral("保存存档路径失败：%1").arg(u8(updated.error)));
-    return;
+    return false;
   }
 
   model_->refreshGame(game);
   emit heroChanged();
   emit libraryChanged();
   Logger::info("Updated save paths for " + game.id);
+  return true;
 }
 
 void AppController::openGameFolder(const QString& id) {
@@ -1046,6 +1039,14 @@ void AppController::addGame(const QString& name, const QUrl& exe,
   emit gameAdded(u8(game.id));
 }
 
+QString AppController::localPath(const QUrl& url) const {
+  return url.toLocalFile();
+}
+
+bool AppController::sameSaveFolder(const QString& left, const QString& right) const {
+  return folderKey(left) == folderKey(right);
+}
+
 QUrl AppController::toFileUrl(const QString& path) const {
   const QString trimmed = path.trimmed();
   if (trimmed.isEmpty()) return {};
@@ -1104,8 +1105,6 @@ void AppController::launchGame(const QString& id) {
     emit errorOccurred(QStringLiteral("该游戏正在运行中，请先结束再启动。"));
     return;
   }
-  // Also respect a game launched by another owner (the save wizard), which is
-  // tracked through the model's running set rather than activeLaunches_.
   if (model_ != nullptr && model_->isRunning(id)) {
     emit errorOccurred(QStringLiteral("该游戏正在运行中，请先结束再启动。"));
     return;
@@ -1161,7 +1160,7 @@ void AppController::launchGame(const QString& id) {
   }
 
   // From here on the process tree is alive and the watcher owns cleanup.
-  activeLaunches_.insert(id);
+  activeLaunches_.try_emplace(id);
 
   // The executable exists: clear any stale missing/launch-note state before
   // updating the launch counters.
@@ -1188,67 +1187,54 @@ void AppController::launchGame(const QString& id) {
   emit runningGameCountChanged();
   Logger::info("Launched " + game.executable + " (" + gameId + ")");
 
-  // The watcher thread needs the Job handle to outlive this function, and the
-  // handle must be closed on a thread that no longer waits on it.
-  auto handle = std::make_shared<LaunchHandle>(std::move(launched.value));
   const auto startedAt = std::chrono::steady_clock::now();
-  QPointer<AppController> self(this);
-
-  std::thread([self, gameId, id, handle, startedAt]() {
-    const VoidResult waited =
-        waitForProcessTree(handle->job, [] { return false; }, 250);
+  activeLaunches_.at(id) = std::jthread(
+      [this, gameId, id, handle = std::move(launched.value), startedAt](
+          std::stop_token stop) {
+    const VoidResult waited = waitForProcessTree(
+        handle.job, [&] { return stop.stop_requested(); }, 250);
+    if (stop.stop_requested()) return;
+    const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(
+        std::chrono::steady_clock::now() - startedAt).count();
     if (!waited.ok) {
-      Logger::warn("waitForProcessTree failed for " + gameId + ": " +
-                   waited.error);
-    }
-
-    const qint64 seconds = static_cast<qint64>(
-        std::chrono::duration_cast<std::chrono::seconds>(
-            std::chrono::steady_clock::now() - startedAt)
-            .count());
-
-    // The controller may have been destroyed while the game was running. In
-    // that case only release the job handle: closing it never kills the game.
-    if (self.isNull()) {
-      handle->close();
+      Logger::warn("waitForProcessTree failed for " + gameId + ": " + waited.error);
+      // A failed query does not establish that the game exited. Keep the
+      // running guard rather than enabling restore against a live process.
+      QMetaObject::invokeMethod(this, [this] {
+        emit errorOccurred(QStringLiteral("无法确认游戏已退出，已暂停该游戏的存档操作。请在游戏退出后重启畅游。"));
+      }, Qt::QueuedConnection);
       return;
     }
-
     QMetaObject::invokeMethod(
-        self.data(),
-        [self, gameId, id, seconds, handle, exited = waited.ok]() {
-          AppController* controller = self.data();
-          if (controller == nullptr) return;
-
-          if (exited && seconds >= kMinimumSessionSeconds) {
-            const VoidResult recorded = controller->library_->recordSession(
+        this, [this, gameId, id, seconds]() {
+          if (seconds >= kMinimumSessionSeconds) {
+            const VoidResult recorded = library_->recordSession(
                 gameId, seconds, time::nowIso8601());
             if (!recorded.ok) {
               qWarning() << "recordSession failed:" << u8(recorded.error);
               Logger::warn("recordSession failed: " + recorded.error);
             }
-            if (const Game* current = controller->library_->find(gameId)) {
-              controller->model_->refreshGame(*current);
+            if (const Game* current = library_->find(gameId)) {
+              model_->refreshGame(*current);
             }
-            emit controller->sessionRecorded(id, seconds);
+            emit sessionRecorded(id, seconds);
           }
 
           // The launch is no longer active before the UI reports the game as
           // stopped, so a click right after the session ends can relaunch.
-          controller->activeLaunches_.remove(id);
-          controller->model_->setRunning(id, false);
-          if (const Game* current = controller->library_->find(gameId)) {
-            controller->model_->refreshGame(*current);
+          activeLaunches_.erase(id);
+          model_->setRunning(id, false);
+          if (const Game* current = library_->find(gameId)) {
+            model_->refreshGame(*current);
           }
-          if (exited) emit controller->sessionEnded(id);
-          emit controller->gameRunningChanged(id, false);
-          emit controller->runningGameCountChanged();
+          emit sessionEnded(id);
+          emit gameRunningChanged(id, false);
+          emit runningGameCountChanged();
           Logger::info("Session ended for " + gameId + " after " +
                        std::to_string(seconds) + "s");
-          handle->close();
         },
         Qt::QueuedConnection);
-  }).detach();
+  });
 }
 
 }  // namespace cy

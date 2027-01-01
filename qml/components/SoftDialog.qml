@@ -10,21 +10,37 @@ Dialog {
     modal: true
     padding: 20
     anchors.centerIn: Overlay.overlay
-    closePolicy: Popup.CloseOnEscape
+    property bool customDismiss: false
+    signal dismissRequested()
+    closePolicy: customDismiss ? Popup.NoAutoClose : Popup.CloseOnEscape
+
+    Overlay.modal: Rectangle {
+        color: Qt.alpha(Theme.text, 0.30)
+    }
 
     background: Rectangle {
-        radius: 18
+        radius: Theme.radiusDialog
         color: Theme.dialogBg
         border.width: 1
-        border.color: "#22000000"
+        border.color: Theme.divider
     }
 
     header: Item {
-        implicitHeight: 52
+        implicitHeight: 54
+
+        Rectangle {
+            anchors.left: parent.left
+            anchors.leftMargin: 18
+            anchors.verticalCenter: parent.verticalCenter
+            width: 4
+            height: 18
+            radius: 2
+            color: Theme.accentStrong
+        }
 
         Text {
             anchors.left: parent.left
-            anchors.leftMargin: 20
+            anchors.leftMargin: 30
             anchors.right: parent.right
             anchors.rightMargin: 60
             anchors.verticalCenter: parent.verticalCenter
@@ -45,7 +61,8 @@ Dialog {
             height: 30
             padding: 0
             Accessible.name: qsTr("关闭")
-            onClicked: control.close()
+            hoverEnabled: true
+            onClicked: control.customDismiss ? control.dismissRequested() : control.close()
 
             contentItem: AppIcon {
                 anchors.centerIn: parent
@@ -57,6 +74,8 @@ Dialog {
             background: Rectangle {
                 radius: width / 2
                 color: closeButton.hovered ? Theme.accentSoft : "transparent"
+                border.width: closeButton.visualFocus ? 2 : 0
+                border.color: Theme.accentStrong
             }
         }
 

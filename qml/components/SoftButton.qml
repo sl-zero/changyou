@@ -8,6 +8,9 @@ import ChangYou
 Button {
     id: control
 
+    property bool destructive: false
+    hoverEnabled: true
+
     implicitHeight: 34
     implicitWidth: Math.max(76, implicitContentWidth + 28)
     padding: 0
@@ -19,7 +22,8 @@ Button {
         text: control.text
         color: !control.enabled
             ? Theme.textMuted
-            : (control.highlighted ? "#FFFFFF" : Theme.text)
+            : (control.highlighted ? Theme.white
+                : (control.destructive ? Theme.dangerText : Theme.text))
         font: control.font
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
@@ -30,15 +34,19 @@ Button {
         radius: Theme.radiusButton
         color: !control.enabled
             ? Theme.launchDisabled
-            : (control.highlighted
+            : (control.destructive && control.highlighted
+                ? (control.down ? "#882E25" : (control.hovered ? "#A93226" : Theme.dangerText))
+                : control.highlighted
                 ? (control.down ? Theme.accentStrongPressed
                     : control.hovered ? Theme.accentStrongHover
                     : Theme.accentStrong)
-                : (control.hovered ? Theme.neutralHover : Theme.surfaceStrong))
+                : (control.down ? Theme.accentSoft
+                    : control.hovered ? Theme.selectedBg : Theme.panelBg))
         border.width: control.visualFocus ? 2 : (control.highlighted ? 0 : 1)
         border.color: control.visualFocus ? Theme.text : Theme.divider
 
         Behavior on color {
+            enabled: Theme.animateControls
             ColorAnimation { duration: Theme.hoverMs }
         }
     }

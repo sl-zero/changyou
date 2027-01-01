@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import ChangYou
@@ -17,8 +18,20 @@ Item {
 
     // Last row moved to with the arrow keys; -1 means "not navigated yet".
     property int keyboardIndex: -1
+    property point pointerAtNavigation
+    property string contextGameId: ""
 
-    readonly property int gap: Theme.cardGap
+    // A hover preview alone must never turn Enter or Space into a launch.
+    readonly property string keyboardTarget: App.pinnedGameId.length > 0
+        ? App.pinnedGameId : (keyboardIndex >= 0 ? App.heroGameId : "")
+
+    function launchSelection() {
+        // A pin can remain in the hero while hidden by the current filter.
+        if (keyboardTarget.length > 0 && indexOfGame(keyboardTarget) >= 0)
+            App.launchGame(keyboardTarget)
+    }
+
+    readonly property int gap: height < 220 ? 10 : Theme.cardGap
     readonly property int minCardWidth: Theme.cardMinWidth
     readonly property int maxCardWidth: Theme.cardMaxWidth
 
@@ -35,6 +48,11 @@ Item {
     readonly property real cardWidth: Math.min(maxCardWidth,
         Math.max(minCardWidth, cellWidth - gap))
 
+    // A very short work area still needs a complete first row, including
+    // the title and launch action. Tall layouts retain the 3:4 cover ratio.
+    readonly property int cardHeight: Math.min(Math.round(cardWidth * 4 / 3),
+                                               Math.max(160, height - 2 * gap))
+
     // Keep the newly added card visible. The current/pinned visual state
     // itself comes from App.heroGameId rather than a second selection variable.
     function selectGame(id) {
@@ -47,10 +65,7 @@ Item {
     }
 
     function indexOfGame(id) {
-        for (var row = 0; row < view.count; ++row) {
-            if (App.gameModel.gameIdAt(row) === id) return row
-        }
-        return -1
+        return App.gameModel.indexOfGame(id)
     }
 
     // Arrow-key navigation: preview the newly focused card in the hero.
@@ -61,8 +76,11 @@ Item {
         // A pending mouse-leave must not snap the hero back while the user is
         // navigating with the keyboard.
         leaveTimer.stop()
+        previewTimer.stop()
 
-        if (keyboardIndex < 0 || keyboardIndex >= view.count) {
+        pointerAtNavigation = gridPointer.point.scenePosition
+        if (keyboardIndex < 0 || keyboardIndex >= view.count
+                || App.gameModel.gameIdAt(keyboardIndex) !== App.heroGameId) {
             const current = indexOfGame(App.heroGameId)
             keyboardIndex = current >= 0 ? current : 0
         }
@@ -77,24 +95,81 @@ Item {
         }
     }
 
-    // One shared 250ms leave timer for the whole library. Per-card timers would
-    // flicker while the pointer crosses the gaps between cards.
+    // One owner for both delays. A card exit includes gaps and unused cells
+    // inside the viewport, where a grid-wide HoverHandler would stay active.
+    property GameCard hoveredCard: null
+    readonly property string hoveredId: hoveredCard ? hoveredCard.gameId : ""
+
+    // While the menu owns the pointer, keep its target on the hero without
+    // changing the user's actual pin.
+    onContextGameIdChanged: {
+        previewTimer.stop()
+        leaveTimer.stop()
+        if (contextGameId.length > 0) App.previewGame(contextGameId)
+        else App.leaveLibrary()
+    }
+
+    // Scrolling can move delegates under a stationary mouse. Observe the
+    // pointer on the viewport, which stays still during keyboard navigation.
+    HoverHandler {
+        id: gridPointer
+        blocking: false
+        onPointChanged: {
+            if (root.keyboardIndex >= 0 && point.scenePosition !== root.pointerAtNavigation)
+                root.resumeHover()
+        }
+        onHoveredChanged: {
+            if (root.keyboardIndex >= 0) root.resumeHover()
+        }
+    }
+
+    function resumeHover() {
+        keyboardIndex = -1
+        scheduleHover()
+    }
+
+    onHoveredIdChanged: scheduleHover()
+
+    function scheduleHover() {
+        if (contextGameId.length > 0 || keyboardIndex >= 0) return
+        previewTimer.stop()
+        if (hoveredId.length > 0) {
+            leaveTimer.stop()
+            previewTimer.start()
+        } else {
+            leaveTimer.restart()
+        }
+    }
+
+    Timer {
+        id: previewTimer
+        interval: 180
+        onTriggered: {
+            if (root.hoveredCard && root.hoveredCard.pointerInside
+                    && root.hoveredId !== App.heroGameId) {
+                App.previewGame(root.hoveredId)
+            }
+        }
+    }
+
     Timer {
         id: leaveTimer
         interval: 250
-        repeat: false
         onTriggered: App.leaveLibrary()
     }
 
-    HoverHandler {
-        id: libraryHover
+    function cancelPreview() {
+        hoveredCard = null
+        previewTimer.stop()
+        leaveTimer.stop()
+        keyboardIndex = -1
+    }
 
-        onHoveredChanged: {
-            if (libraryHover.hovered) {
-                leaveTimer.stop()
-            } else {
-                leaveTimer.restart()
-            }
+    Connections {
+        target: view.model
+        function onModelAboutToBeReset() {
+            root.cancelPreview()
+            App.leaveLibrary()
         }
     }
 
@@ -104,7 +179,7 @@ Item {
         clip: true
         model: App.gameModel
         cellWidth: root.cellWidth
-        cellHeight: Math.round(root.cardWidth * 4 / 3) + root.gap
+        cellHeight: root.cardHeight + root.gap
         leftMargin: root.gap
         rightMargin: 0
         topMargin: root.gap
@@ -117,10 +192,14 @@ Item {
         }
 
         delegate: GameCard {
+            id: tile
+            onPointerInsideChanged: {
+                if (pointerInside) root.hoveredCard = tile
+                else if (root.hoveredCard === tile) root.hoveredCard = null
+            }
             width: root.cardWidth
-            height: Math.round(root.cardWidth * 4 / 3)
-            gameId: model.gameId
-            selected: App.heroGameId === model.gameId
+            height: root.cardHeight
+            selected: App.heroGameId === tile.gameId
             onContextMenuRequested: (gameId, sceneX, sceneY) =>
                 root.contextMenuRequested(gameId, sceneX, sceneY)
             onPropertiesRequested: (gameId) =>
@@ -162,8 +241,7 @@ Item {
     }
     readonly property string emptyCopy: {
         if (emptyKind === "search") {
-            return qsTr("没有找到与「%1」匹配的游戏。换个关键词，或清空搜索查看全部游戏。")
-                .arg(trimmedSearch)
+            return qsTr("换个关键词试试，或清空搜索查看当前列表。")
         }
         if (emptyKind === "favorites") {
             return qsTr("在游戏属性中勾选「收藏」，收藏的游戏会出现在这里。")
@@ -199,6 +277,7 @@ Item {
         anchors.fill: parent
         opacity: view.count === 0 ? 1 : 0
         visible: opacity > 0
+        enabled: view.count === 0
 
         Behavior on opacity {
             NumberAnimation {
@@ -262,13 +341,19 @@ Item {
 
                     Text {
                         width: parent.width
-                        text: qsTr("把 .exe 或游戏文件夹拖进窗口，\n也可以点击左侧的「添加游戏」。")
+                        text: qsTr("把游戏的 .exe 文件或文件夹拖进窗口。")
                         color: Theme.textSecondary
                         font.family: Theme.fontFamily
                         font.pixelSize: Theme.fontCaption
                         wrapMode: Text.Wrap
                     }
 
+                    SoftButton {
+                        objectName: "empty-add"
+                        text: qsTr("添加游戏")
+                        highlighted: true
+                        onClicked: root.addGameRequested()
+                    }
                 }
             }
         }
@@ -329,43 +414,14 @@ Item {
                     anchors.horizontalCenter: parent.horizontalCenter
                     spacing: 10
 
-                    Button {
-                        id: emptyFilterButton
-                        implicitHeight: 32
-                        padding: 0
-                        leftPadding: 18
-                        rightPadding: 18
+                    SoftButton {
+                        objectName: "empty-filter"
                         text: root.emptyActionText
+                        highlighted: true
                         onClicked: root.runEmptyAction()
-
-                        contentItem: Text {
-                            text: emptyFilterButton.text
-                            color: Theme.white
-                            font.family: Theme.fontFamily
-                            font.pixelSize: Theme.fontCaption
-                            font.bold: true
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                        }
-
-                        background: Rectangle {
-                            radius: Theme.radiusButton
-                            color: emptyFilterButton.down
-                                ? Theme.accentStrongPressed
-                                : (emptyFilterButton.hovered
-                                    ? Theme.accentStrongHover : Theme.accentStrong)
-
-                            Behavior on color {
-                                ColorAnimation { duration: Theme.hoverMs }
-                            }
-                        }
                     }
 
-                    Button {
-                        implicitHeight: 32
-                        padding: 0
-                        leftPadding: 16
-                        rightPadding: 16
+                    SoftButton {
                         text: qsTr("添加游戏")
                         onClicked: root.addGameRequested()
                     }

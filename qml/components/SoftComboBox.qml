@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import ChangYou
@@ -34,19 +36,22 @@ ComboBox {
         radius: Theme.radiusButton
         color: Theme.surfaceStrong
         border.width: 1
-        border.color: control.activeFocus ? Theme.accent : Theme.divider
+        border.color: control.activeFocus ? Theme.accentStrong : Theme.divider
     }
 
     delegate: ItemDelegate {
         id: item
-        width: control.width
+        required property int index
+        objectName: "comboOption" + index
+        width: ListView.view ? ListView.view.width : control.width
+        highlighted: control.highlightedIndex === index
         height: 34
         padding: 0
 
         contentItem: Text {
             leftPadding: 12
             rightPadding: 12
-            text: control.textAt(index)
+            text: control.textAt(item.index)
             color: Theme.text
             font.family: Theme.fontFamily
             font.pixelSize: Theme.fontCaption
@@ -68,7 +73,7 @@ ComboBox {
 
         background: Rectangle {
             radius: Theme.radiusButton
-            color: Theme.surfaceStrong
+            color: Theme.panelBg
             border.width: 1
             border.color: Theme.divider
         }

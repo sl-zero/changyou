@@ -20,15 +20,8 @@ QVariant fileUrl(const QString& dataDir, const std::string& relativePath) {
   return QUrl::fromLocalFile(root.filePath(u8(relativePath)));
 }
 
-QString foldedName(const std::string& name) {
-  return u8(name).toCaseFolded();
-}
-
-// Case-insensitive, locale-aware name comparison so Chinese titles sort in
-// the order the user's Windows locale expects.
-int compareNames(const std::string& left, const std::string& right) {
-  const QString a = foldedName(left);
-  const QString b = foldedName(right);
+// Fold once per row. Preserve the system's locale-aware title ordering.
+int compareNames(const QString& a, const QString& b) {
   const int result = QString::localeAwareCompare(a, b);
   if (result != 0) return result;
   return QString::compare(a, b, Qt::CaseSensitive);
@@ -60,6 +53,9 @@ QString normalizedViewMode(const QString& mode) {
 
 }  // namespace
 
+GameListModel::Row::Row(const Game& source)
+    : game(source), name(u8(source.name)), sortName(name.toCaseFolded()) {}
+
 GameListModel::GameListModel(QString dataDir, QObject* parent)
     : QAbstractListModel(parent), dataDir_(std::move(dataDir)) {}
 
@@ -73,22 +69,21 @@ QVariant GameListModel::data(const QModelIndex& index, int role) const {
     return {};
   }
 
-  const Game& game =
-      games_[static_cast<std::size_t>(visible_[static_cast<std::size_t>(
-          index.row())])];
+  const auto& row = games_[visible_[index.row()]];
+  const Game& game = row.game;
   switch (role) {
     case IdRole:
       return u8(game.id);
     case NameRole:
-      return u8(game.name);
+      return row.name;
     case ExecutableRole:
       return u8(game.executable);
     case CoverUrlRole: {
-      const QSize size = coverSize(game);
+      const QSize size = imageSize(game.coverPath);
       return size.isValid() ? fileUrl(dataDir_, game.coverPath) : QString();
     }
     case CoverSmallRole: {
-      const QSize size = coverSize(game);
+      const QSize size = imageSize(game.coverPath);
       return size.isValid() &&
              (size.width() < 256 || size.height() < 256);
     }
@@ -121,26 +116,28 @@ QHash<int, QByteArray> GameListModel::roleNames() const {
           {SaveCountRole, "saveCount"}};
 }
 
-QSize GameListModel::coverSize(const Game& game) const {
-  if (game.coverPath.empty()) return {};
-  const QString relative = u8(game.coverPath);
-  const auto cached = coverSizeCache_.constFind(relative);
-  if (cached != coverSizeCache_.constEnd()) return cached.value();
+QSize GameListModel::imageSize(const std::string& relativePath) const {
+  if (relativePath.empty()) return {};
+  const QString relative = u8(relativePath);
+  const auto cached = imageSizes_.constFind(relative);
+  if (cached != imageSizes_.constEnd()) return cached.value();
 
   const QSize size =
       QImageReader(QDir(dataDir_).filePath(relative)).size();
-  coverSizeCache_.insert(relative, size);
+  imageSizes_.insert(relative, size);
   return size;
 }
 
 void GameListModel::setGames(const std::vector<Game>& games) {
   beginResetModel();
-  games_ = games;
-  coverSizeCache_.clear();
+  games_.clear();
+  games_.reserve(games.size());
+  imageSizes_.clear();
 
   // Keep the running state only for games that are still present.
   QSet<QString> retained;
-  for (const Game& game : games_) {
+  for (const Game& game : games) {
+    games_.emplace_back(game);
     const QString id = u8(game.id);
     if (running_.contains(id)) retained.insert(id);
   }
@@ -159,7 +156,7 @@ void GameListModel::setRunning(const QString& id, bool running) {
   }
 
   for (std::size_t source = 0; source < games_.size(); ++source) {
-    if (u8(games_[source].id) != id) continue;
+    if (u8(games_[source].game.id) != id) continue;
     const int row = visibleRowFor(static_cast<int>(source));
     if (row >= 0) {
       const QModelIndex changed = index(row, 0);
@@ -170,13 +167,9 @@ void GameListModel::setRunning(const QString& id, bool running) {
 }
 
 void GameListModel::refreshGame(const Game& game) {
-  // A cover edit can replace the file at the same relative path; drop cached
-  // dimensions so the next data() call reads the current image.
-  coverSizeCache_.clear();
-
   int source = -1;
   for (std::size_t i = 0; i < games_.size(); ++i) {
-    if (games_[i].id == game.id) {
+    if (games_[i].game.id == game.id) {
       source = static_cast<int>(i);
       break;
     }
@@ -186,8 +179,8 @@ void GameListModel::refreshGame(const Game& game) {
   // position so the grid updates without resetting the whole model.
   if (source < 0) {
     const int newSource = static_cast<int>(games_.size());
-    games_.push_back(game);
-    if (!matchesFilter(game)) return;
+    games_.emplace_back(game);
+    if (!matchesFilter(games_.back())) return;
 
     const int position = sortedInsertPosition(newSource);
     beginInsertRows(QModelIndex(), position, position);
@@ -196,9 +189,20 @@ void GameListModel::refreshGame(const Game& game) {
     return;
   }
 
-  games_[static_cast<std::size_t>(source)] = game;
+  auto& previous = games_[source];
+  // Cover imports are content-addressed. A title, favorite or session edit
+  // leaves both image files alone. F5 handles in-place changes by other apps.
+  const auto invalidateChanged = [this](const std::string& oldPath, const std::string& newPath) {
+    if (oldPath != newPath) {
+      imageSizes_.remove(u8(oldPath));
+      imageSizes_.remove(u8(newPath));
+    }
+  };
+  invalidateChanged(previous.game.coverPath, game.coverPath);
+  invalidateChanged(previous.game.heroPath, game.heroPath);
+  previous = Row(game);
   const int row = visibleRowFor(source);
-  const bool show = matchesFilter(game);
+  const bool show = matchesFilter(previous);
 
   if (row >= 0 && show) {
     // An edit can change the sort key (for example renaming while sorted by
@@ -255,6 +259,7 @@ void GameListModel::refreshGame(const Game& game) {
 void GameListModel::setSearchText(const QString& text) {
   if (searchText_ == text) return;
   searchText_ = text;
+  query_ = text.trimmed();
   beginResetModel();
   rebuildVisible();
   endResetModel();
@@ -291,7 +296,8 @@ void GameListModel::setViewMode(const QString& mode) {
   endResetModel();
 }
 
-bool GameListModel::matchesFilter(const Game& game) const {
+bool GameListModel::matchesFilter(const Row& row) const {
+  const Game& game = row.game;
   if (viewMode_ == QStringLiteral("recent") && game.lastPlayedAt.empty()) {
     return false;
   }
@@ -299,32 +305,30 @@ bool GameListModel::matchesFilter(const Game& game) const {
     return false;
   }
 
-  const QString search = searchText_.trimmed();
-  if (search.isEmpty()) return true;
-  return u8(game.name).contains(search, Qt::CaseInsensitive);
+  return query_.isEmpty() || row.name.contains(query_, Qt::CaseInsensitive);
 }
 
 bool GameListModel::lessThan(int leftSource, int rightSource) const {
-  const Game& a = games_[static_cast<std::size_t>(leftSource)];
-  const Game& b = games_[static_cast<std::size_t>(rightSource)];
+  const auto& left = games_[leftSource];
+  const auto& right = games_[rightSource];
+  const auto& a = left.game;
+  const auto& b = right.game;
 
   int result = 0;
-  if (sortMode_ == QStringLiteral("name")) {
-    result = compareNames(a.name, b.name);
-  } else if (sortMode_ == QStringLiteral("recent")) {
+  if (sortMode_ == QStringLiteral("recent")) {
     result = compareIsoDescending(a.lastPlayedAt, b.lastPlayedAt);
   } else if (sortMode_ == QStringLiteral("playtime")) {
     if (a.playtimeSeconds != b.playtimeSeconds) {
       return a.playtimeSeconds > b.playtimeSeconds;
     }
-  } else {  // "added"
+  } else if (sortMode_ == QStringLiteral("added")) {
     result = compareIsoDescending(a.addedAt, b.addedAt);
   }
 
   if (result != 0) return result < 0;
 
   // Stable tie-breakers keep the order deterministic.
-  result = compareNames(a.name, b.name);
+  result = compareNames(left.sortName, right.sortName);
   if (result != 0) return result < 0;
   return a.id < b.id;
 }
@@ -362,14 +366,13 @@ void GameListModel::rebuildVisible() {
 
 QString GameListModel::gameIdAt(int row) const {
   if (row < 0 || row >= static_cast<int>(visible_.size())) return {};
-  return u8(games_[static_cast<std::size_t>(
-      visible_[static_cast<std::size_t>(row)])]
-                .id);
+  return u8(games_[visible_[row]].game.id);
 }
 
 int GameListModel::indexOfGame(const QString& id) const {
+  const auto key = id.toStdString();
   for (int row = 0; row < static_cast<int>(visible_.size()); ++row) {
-    if (gameIdAt(row) == id) return row;
+    if (games_[visible_[row]].game.id == key) return row;
   }
   return -1;
 }
