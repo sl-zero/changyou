@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <thread>
+#include <utility>
 
 #include "core/PathUtils.h"
 #include "core/SaveLocator.h"
@@ -17,7 +18,8 @@ namespace cy {
 namespace {
 
 struct Subscription {
-  std::filesystem::path root;
+  std::string rootKey;
+  std::string rootName;
   HANDLE dir = INVALID_HANDLE_VALUE;
   OVERLAPPED io{};
   alignas(DWORD) std::array<BYTE, 32768> buffer{};
@@ -34,7 +36,8 @@ struct Subscription {
   }
 
   bool open(const std::string& utf8) {
-    root = path::fromUtf8(utf8);
+    const auto root = path::fromUtf8(utf8);
+    rootName = path::toUtf8(path::fromUtf8(rootKey).filename());
     const DWORD attrs = GetFileAttributesW(root.c_str());
     if (attrs == INVALID_FILE_ATTRIBUTES || !(attrs & FILE_ATTRIBUTE_DIRECTORY) ||
         (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
@@ -57,7 +60,7 @@ struct Subscription {
     return pending;
   }
 
-  void collect(std::unordered_set<std::string>& paths) {
+  void collect(std::unordered_set<std::string>& paths, const std::string& excludedKey) {
     DWORD bytes = 0;
     pending = false;
     // On overflow Windows returns zero bytes. Snapshot comparison is
@@ -72,8 +75,13 @@ struct Subscription {
           e->Action == FILE_ACTION_RENAMED_NEW_NAME) {
         const std::filesystem::path relative(
             std::wstring(e->FileName, e->FileNameLength / sizeof(wchar_t)));
-        if (isDedicatedSaveExtension(path::toUtf8(relative.extension()))) {
-          paths.insert(path::normalizeForCompare(path::toUtf8(root / relative)));
+        const auto ext = path::toUtf8(relative.extension());
+        if (isDedicatedSaveExtension(ext) ||
+            isSlotDataFile(ext, relative.has_parent_path()
+                                    ? path::toUtf8(relative.parent_path().filename())
+                                    : rootName)) {
+          auto key = path::childComparisonKey(rootKey, relative);
+          if (!path::isSameOrChildKey(key, excludedKey)) paths.insert(std::move(key));
         }
       }
       if (!e->NextEntryOffset || e->NextEntryOffset > bytes - offset) break;
@@ -88,17 +96,21 @@ struct SaveWatch::Impl {
   std::vector<std::unique_ptr<Subscription>> subscriptions;
   std::vector<HANDLE> events;
   std::unordered_set<std::string> changed;
+  std::string excludedKey;
   std::thread worker;
   HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
 
-  explicit Impl(const std::vector<std::string>& roots) {
+  Impl(const std::vector<std::string>& roots, const std::string& excludedRoot) {
     if (!done) return;
+    if (!excludedRoot.empty()) excludedKey = path::normalizeForCompare(excludedRoot);
     events.push_back(done);
     std::unordered_set<std::string> seen;
     for (const auto& root : roots) {
       if (events.size() >= MAXIMUM_WAIT_OBJECTS) break;
-      if (!seen.insert(path::normalizeForCompare(root)).second) continue;
       auto sub = std::make_unique<Subscription>();
+      sub->rootKey = path::normalizeForCompare(root);
+      if (path::isSameOrChildKey(sub->rootKey, excludedKey) ||
+          !seen.insert(sub->rootKey).second) continue;
       if (!sub->open(root)) continue;
       events.push_back(sub->io.hEvent);
       subscriptions.push_back(std::move(sub));
@@ -111,7 +123,7 @@ struct SaveWatch::Impl {
                                                   events.data(), FALSE, INFINITE);
           if (i == WAIT_OBJECT_0 || i == WAIT_FAILED) break;
           auto& sub = subscriptions[i - 1];
-          sub->collect(changed);
+          sub->collect(changed, excludedKey);
           if (!sub->arm()) {
             subscriptions.erase(subscriptions.begin() + i - 1);
             events.erase(events.begin() + i);
@@ -120,7 +132,7 @@ struct SaveWatch::Impl {
         // Include notifications already delivered when the game exited.
         for (auto& sub : subscriptions) {
           if (WaitForSingleObject(sub->io.hEvent, 0) == WAIT_OBJECT_0)
-            sub->collect(changed);
+            sub->collect(changed, excludedKey);
         }
       });
     } catch (const std::system_error&) {
@@ -142,8 +154,9 @@ struct SaveWatch::Impl {
   }
 };
 
-SaveWatch::SaveWatch(const std::vector<std::string>& roots)
-    : impl_(std::make_unique<Impl>(roots)) {}
+SaveWatch::SaveWatch(const std::vector<std::string>& roots,
+                     const std::string& excludedRoot)
+    : impl_(std::make_unique<Impl>(roots, excludedRoot)) {}
 SaveWatch::~SaveWatch() = default;
 
 const std::unordered_set<std::string>& SaveWatch::stop() {

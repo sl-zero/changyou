@@ -33,4 +33,12 @@ std::string quoteArg(const std::string& arg);
 // Produces a case-insensitive, slash-normalized form for comparing paths.
 std::string normalizeForCompare(const std::string& path);
 
+// Join an already-normalized root with a relative name from enumeration
+// or ReadDirectoryChangesW, without a filesystem lookup for each event.
+std::string childComparisonKey(const std::string& root,
+                               const std::filesystem::path& relative);
+
+// Both keys must already be normalized. An empty root excludes nothing.
+bool isSameOrChildKey(const std::string& key, const std::string& root);
+
 }  // namespace cy::path

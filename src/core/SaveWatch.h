@@ -11,7 +11,8 @@ namespace cy {
 // are retained, never contents. Results are hints, not process attribution.
 class SaveWatch {
  public:
-  explicit SaveWatch(const std::vector<std::string>& roots);
+  explicit SaveWatch(const std::vector<std::string>& roots,
+                     const std::string& excludedRoot = {});
   ~SaveWatch();
   const std::unordered_set<std::string>& stop();
 

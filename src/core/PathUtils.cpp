@@ -141,4 +141,17 @@ std::string normalizeForCompare(const std::string& path) {
   return normalized;
 }
 
+std::string childComparisonKey(const std::string& root,
+                               const std::filesystem::path& relative) {
+  std::wstring name = relative.native();
+  if (!name.empty()) CharLowerBuffW(name.data(), static_cast<DWORD>(name.size()));
+  std::replace(name.begin(), name.end(), L'\\', L'/');
+  return root + (root.ends_with('/') ? "" : "/") + wideToUtf8(name);
+}
+
+bool isSameOrChildKey(const std::string& key, const std::string& root) {
+  return !root.empty() && key.starts_with(root) &&
+         (key.size() == root.size() || root.ends_with('/') || key[root.size()] == '/');
+}
+
 }  // namespace cy::path

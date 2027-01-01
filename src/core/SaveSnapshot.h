@@ -2,7 +2,7 @@
 
 #include <cstdint>
 #include <memory>
-#include "core/SaveWatch.h"
+#include <stop_token>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -10,6 +10,7 @@
 #include "core/PathUtils.h"
 #include "core/Result.h"
 #include "core/SaveLocator.h"
+#include "core/SaveWatch.h"
 
 namespace cy {
 
@@ -19,6 +20,8 @@ struct SnapshotOptions {
   std::vector<std::string> roots;
   int maxDepth = 5;                    // root is depth 0
   std::vector<std::string> skipNames;  // lowercase dir names to skip
+  std::stop_token stop;
+  std::string excludedRoot;  // optional private backup tree, including restore staging
 };
 
 // Captures a directory baseline before a game runs, then rescans to find

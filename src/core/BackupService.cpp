@@ -1,4 +1,6 @@
 #include "core/BackupService.h"
+#include "core/Ids.h"
+#include "core/TimeUtils.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -9,10 +11,12 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
+#include <charconv>
 #include <cstdint>
-#include <fstream>
+#include <cstring>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -29,6 +33,9 @@ namespace {
 
 constexpr int kSchemaVersion = 1;
 constexpr char kManifestName[] = "changyou-backup.json";
+// Only per-directory metadata belongs in memory. Never trust the archive's
+// advertised uncompressed size when listing or restoring a backup.
+constexpr std::size_t kMaxManifestBytes = 4 * 1024 * 1024;
 constexpr char kSavesDir[] = "saves";
 constexpr char kBackupsDir[] = "backups";
 constexpr char kAppVersion[] = "0.1.0";
@@ -38,41 +45,93 @@ using nlohmann::json;
 
 std::string describe(const std::filesystem::path& p) { return path::toUtf8(p); }
 
-bool readFileBytes(const std::filesystem::path& p, std::string* out) {
-  std::ifstream in(p, std::ios::binary);
-  if (!in) return false;
-  in.seekg(0, std::ios::end);
-  const std::streampos end = in.tellg();
-  if (end < 0) return false;
-  in.seekg(0, std::ios::beg);
-  out->resize(static_cast<std::size_t>(end));
-  if (!out->empty()) {
-    in.read(out->data(), static_cast<std::streamsize>(out->size()));
-  }
-  return in.good();
+uint64_t joined(DWORD high, DWORD low) {
+  return (static_cast<uint64_t>(high) << 32) | low;
 }
 
-bool writeFileBytes(const std::filesystem::path& p, const void* data,
-                    std::size_t size) {
-  std::ofstream out(p, std::ios::binary | std::ios::trunc);
-  if (!out) return false;
-  if (size != 0) {
-    out.write(static_cast<const char*>(data),
-              static_cast<std::streamsize>(size));
-  }
-  out.flush();
-  return static_cast<bool>(out);
+struct SaveFile {
+  std::filesystem::path path;
+  uint64_t size;
+  uint64_t written;
+  bool operator==(const SaveFile&) const = default;
+};
+
+void sortFiles(std::vector<SaveFile>& files) {
+  std::sort(files.begin(), files.end(),
+            [](const auto& a, const auto& b) { return a.path < b.path; });
 }
 
-uint64_t fileSizeOf(const WIN32_FILE_ATTRIBUTE_DATA& data) {
-  return (static_cast<uint64_t>(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
-}
+// Share with other readers only for the duration of this file's read. A
+// writer with FILE_SHARE_READ can otherwise expose a half-written save.
+class SaveInput {
+ public:
+  explicit SaveInput(const SaveFile& file)
+      : handle_(CreateFileW(file.path.c_str(), GENERIC_READ, FILE_SHARE_READ,
+                            nullptr, OPEN_EXISTING,
+                            FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN,
+                            nullptr)) {}
+  SaveInput(const SaveInput&) = delete;
+  SaveInput& operator=(const SaveInput&) = delete;
+  ~SaveInput() {
+    if (handle_ != INVALID_HANDLE_VALUE) CloseHandle(handle_);
+  }
+
+  bool matches(const SaveFile& file) const {
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (handle_ == INVALID_HANDLE_VALUE || !GetFileInformationByHandle(handle_, &info))
+      return false;
+    return !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) &&
+           joined(info.nFileSizeHigh, info.nFileSizeLow) == file.size &&
+           joined(info.ftLastWriteTime.dwHighDateTime, info.ftLastWriteTime.dwLowDateTime) ==
+               file.written;
+  }
+
+  bool add(mz_zip_archive* zip, const std::string& name, uint64_t size) {
+    return mz_zip_writer_add_read_buf_callback(
+        zip, name.c_str(), read, this, size, nullptr, nullptr, 0,
+        kCompressionLevel, nullptr, 0, nullptr, 0) && consumed_ == size && !failed_;
+  }
+
+  bool equals(mz_zip_archive* zip, const std::string& name, uint64_t size) {
+    const int i = mz_zip_reader_locate_file(zip, name.c_str(), nullptr, 0);
+    mz_zip_archive_file_stat stat{};
+    return i >= 0 && mz_zip_reader_file_stat(zip, i, &stat) &&
+           !stat.m_is_directory && stat.m_uncomp_size == size &&
+           mz_zip_reader_extract_to_callback(zip, i, compare, this, 0) &&
+           consumed_ == size && !failed_;
+  }
+
+ private:
+  // miniz requests sequential slices and treats zero as EOF. An I/O error
+  // must not be accepted as a valid shorter entry.
+  static size_t read(void* context, mz_uint64 offset, void* buffer, size_t size) {
+    auto& input = *static_cast<SaveInput*>(context);
+    DWORD count = 0;
+    if (offset != input.consumed_ || size > MAXDWORD ||
+        !ReadFile(input.handle_, buffer, static_cast<DWORD>(size), &count, nullptr)) {
+      input.failed_ = true;
+      return 0;
+    }
+    input.consumed_ += count;
+    return count;
+  }
+
+  static size_t compare(void* context, mz_uint64 offset, const void* data, size_t size) {
+    std::array<char, MZ_ZIP_MAX_IO_BUF_SIZE> bytes;
+    if (size > bytes.size() || read(context, offset, bytes.data(), size) != size ||
+        std::memcmp(bytes.data(), data, size) != 0) return 0;
+    return size;
+  }
+
+  HANDLE handle_;
+  uint64_t consumed_ = 0;
+  bool failed_ = false;
+};
 
 // Recursively collects regular files below dir. Reparse points (symlinks,
 // junctions) are never followed, and enumeration errors abort the snapshot.
 VoidResult collectFiles(const std::filesystem::path& dir,
-                  std::vector<std::filesystem::path>* files,
-                  uint64_t* totalSize) {
+                        std::vector<SaveFile>* files, uint64_t* totalSize) {
   std::error_code ec;
   std::filesystem::directory_iterator it(dir, ec);
   const std::filesystem::directory_iterator end;
@@ -87,8 +146,10 @@ VoidResult collectFiles(const std::filesystem::path& dir,
         auto nested = collectFiles(child, files, totalSize);
         if (!nested.ok) return nested;
       } else {
-        files->push_back(child);
-        *totalSize += fileSizeOf(attr);
+        const auto size = joined(attr.nFileSizeHigh, attr.nFileSizeLow);
+        const auto& time = attr.ftLastWriteTime;
+        files->push_back({child, size, joined(time.dwHighDateTime, time.dwLowDateTime)});
+        *totalSize += size;
       }
     }
     it.increment(ec);
@@ -159,7 +220,7 @@ std::string backupStamp(const std::string& nowIso) {
 
 // A game id becomes a directory name, so it must be a single safe component.
 bool isValidIdComponent(const std::string& id) {
-  if (id.empty() || id == "." || id == "..") return false;
+  if (id.empty() || id.back() == '.' || id.back() == ' ') return false;
   for (const char c : id) {
     const unsigned char uc = static_cast<unsigned char>(c);
     if (uc < 0x20 || c == '/' || c == '\\' || c == ':' || c == '*' ||
@@ -183,9 +244,23 @@ struct SourceInfo {
   std::string label;
   int fileCount = 0;
   uint64_t sizeBytes = 0;
-  std::vector<std::filesystem::path> files;
+  std::vector<SaveFile> files;
   std::vector<std::string> relativeEntries;
 };
+
+// A later file can change after an earlier one was read. Recheck the entire
+// membership and metadata before publication, including the deduplication path.
+bool sourcesUnchanged(const std::vector<SourceInfo>& sources) {
+  for (const auto& source : sources) {
+    std::vector<SaveFile> current;
+    uint64_t size = 0;
+    if (!collectFiles(path::fromUtf8(source.path), &current, &size).ok ||
+        size != source.sizeBytes || current.size() != source.files.size()) return false;
+    sortFiles(current);
+    if (current != source.files) return false;
+  }
+  return true;
+}
 
 struct ManifestSource {
   int index = 0;
@@ -234,20 +309,31 @@ Result<Manifest> parseManifest(const std::string& text,
     manifest.appVersion = root.value("appVersion", std::string{});
 
     const auto sourcesIt = root.find("sources");
-    if (sourcesIt == root.end() || !sourcesIt->is_array()) {
-      return ResultType::failure(source + ": manifest has no sources array");
+    if (sourcesIt == root.end() || !sourcesIt->is_array() || sourcesIt->empty()) {
+      return ResultType::failure(source + ": manifest has no sources");
     }
+    int filesLeft = std::numeric_limits<int>::max();
     for (const json& item : *sourcesIt) {
       if (!item.is_object()) {
         return ResultType::failure(source +
                                    ": manifest source is not an object");
       }
+      // JSON numeric conversions can silently truncate or wrap. Reject a
+      // damaged count before aggregating records for the UI or extraction.
+      if (!item.at("index").is_number_unsigned() ||
+          item.at("index").get<uint64_t>() != manifest.sources.size() ||
+          !item.at("fileCount").is_number_unsigned() ||
+          item.at("fileCount").get<uint64_t>() > static_cast<uint64_t>(filesLeft) ||
+          !item.at("sizeBytes").is_number_unsigned()) {
+        return ResultType::failure(source + ": invalid source index or counters");
+      }
       ManifestSource entry;
-      entry.index = item.value("index", -1);
+      entry.index = item.at("index").get<int>();
       entry.path = item.value("path", std::string{});
       entry.label = item.value("label", std::string{});
-      entry.fileCount = item.value("fileCount", 0);
-      entry.sizeBytes = item.value("sizeBytes", uint64_t{0});
+      entry.fileCount = item.at("fileCount").get<int>();
+      filesLeft -= entry.fileCount;
+      entry.sizeBytes = item.at("sizeBytes").get<uint64_t>();
       manifest.sources.push_back(std::move(entry));
     }
     return ResultType::success(std::move(manifest));
@@ -257,72 +343,93 @@ Result<Manifest> parseManifest(const std::string& text,
   }
 }
 
-// Keeps the zip bytes alive while a memory reader references them.
+// Read the central directory and stream payloads from disk. Only the JSON
+// manifest needs to be materialized in memory.
 struct ZipReader {
   mz_zip_archive archive{};
-  std::string bytes;
   bool initialized = false;
 
   ~ZipReader() {
     if (initialized) mz_zip_reader_end(&archive);
   }
 
-  // Whole-archive memory reader, used by restore where every entry is needed.
-  bool open(const std::filesystem::path& zipPath) {
-    if (!readFileBytes(zipPath, &bytes) || bytes.empty()) return false;
-    initialized =
-        mz_zip_reader_init_mem(&archive, bytes.data(), bytes.size(), 0) !=
-        MZ_FALSE;
-    return initialized;
-  }
-
-  // Central-directory reader. miniz converts the UTF-8 filename to a wide path
-  // on Windows, and extraction of a single entry seeks instead of loading the
-  // whole archive, so listing at the retention cap stays cheap even for large
-  // save payloads.
   bool openFile(const std::filesystem::path& zipPath) {
     const std::string utf8 = path::toUtf8(zipPath);
-    initialized =
-        mz_zip_reader_init_file(&archive, utf8.c_str(), 0) != MZ_FALSE;
+    initialized = mz_zip_reader_init_file(&archive, utf8.c_str(), 0) != MZ_FALSE;
     return initialized;
   }
 };
 
 struct ZipWriter {
   mz_zip_archive archive{};
+  std::filesystem::path tempPath;
+  HANDLE file = INVALID_HANDLE_VALUE;
   bool initialized = false;
-  void* buffer = nullptr;
-  std::size_t bufferSize = 0;
+  bool pendingDelete = false;
 
   ~ZipWriter() {
     if (initialized) mz_zip_writer_end(&archive);
-    if (buffer != nullptr) mz_free(buffer);
+    if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+    if (!pendingDelete && !tempPath.empty()) {
+      std::error_code ignored;
+      std::filesystem::remove(tempPath, ignored);
+    }
   }
 
-  bool begin() {
-    initialized = mz_zip_writer_init_heap(&archive, 0, 0) != MZ_FALSE;
+  static size_t write(void* context, mz_uint64 offset, const void* data, size_t size) {
+    const auto file = static_cast<ZipWriter*>(context)->file;
+    LARGE_INTEGER position{};
+    position.QuadPart = offset;
+    DWORD written = 0;
+    if (size > MAXDWORD || !SetFilePointerEx(file, position, nullptr, FILE_BEGIN) ||
+        !WriteFile(file, data, static_cast<DWORD>(size), &written, nullptr)) return 0;
+    return written;
+  }
+
+  bool markForDeletion(bool enabled) {
+    FILE_DISPOSITION_INFO info{};
+    info.DeleteFile = enabled;
+    return SetFileInformationByHandle(file, FileDispositionInfo, &info, sizeof(info)) != 0;
+  }
+
+  bool begin(const std::filesystem::path& path) {
+    file = CreateFileW(path.c_str(), GENERIC_WRITE | DELETE, 0, nullptr,
+                       CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    tempPath = path;
+    // Let Windows discard partial output even when the process is killed.
+    // Filesystems without disposition support still get RAII cleanup.
+    pendingDelete = markForDeletion(true);
+    archive.m_pWrite = write;
+    archive.m_pIO_opaque = this;
+    initialized = mz_zip_writer_init(&archive, 0) != MZ_FALSE;
     return initialized;
   }
 
   bool finalize() {
-    return mz_zip_writer_finalize_heap_archive(&archive, &buffer,
-                                               &bufferSize) != MZ_FALSE;
+    if (!mz_zip_writer_finalize_archive(&archive)) return false;
+    initialized = false;
+    return mz_zip_writer_end(&archive) && FlushFileBuffers(file);
+  }
+
+  bool closeForPublish() {
+    if (pendingDelete && !markForDeletion(false)) return false;
+    pendingDelete = false;
+    return CloseHandle(std::exchange(file, INVALID_HANDLE_VALUE)) != 0;
   }
 };
 
-bool readZipEntry(mz_zip_archive* zip, const char* name, std::string* out) {
-  const int index = mz_zip_reader_locate_file(zip, name, nullptr, 0);
+bool readManifest(mz_zip_archive* zip, std::string* out) {
+  const int index = mz_zip_reader_locate_file(zip, kManifestName, nullptr, 0);
   if (index < 0) return false;
   mz_zip_archive_file_stat stat{};
   if (!mz_zip_reader_file_stat(zip, static_cast<mz_uint>(index), &stat)) {
     return false;
   }
-  if (stat.m_is_directory ||
-      stat.m_uncomp_size > std::numeric_limits<std::size_t>::max()) {
+  if (stat.m_is_directory || !stat.m_uncomp_size || stat.m_uncomp_size > kMaxManifestBytes) {
     return false;
   }
   out->resize(static_cast<std::size_t>(stat.m_uncomp_size));
-  if (out->empty()) return true;
   return mz_zip_reader_extract_to_mem(zip, static_cast<mz_uint>(index),
                                       out->data(), out->size(), 0) != MZ_FALSE;
 }
@@ -342,6 +449,53 @@ bool zipEntryName(mz_zip_archive* zip, mz_uint index, std::string* name) {
   const mz_uint nameLength = written - 1;  // exclude the NUL terminator
   name->assign(buffer.data(), nameLength);
   return true;
+}
+
+// Check the central directory before extraction. Counting only extracted
+// files loses evidence when a later entry overwrites an earlier one.
+VoidResult checkArchiveEntries(mz_zip_archive* zip, const Manifest& manifest) {
+  struct Remaining { int files; uint64_t bytes; };
+  std::vector<Remaining> remaining;
+  for (const auto& source : manifest.sources)
+    remaining.push_back({source.fileCount, source.sizeBytes});
+  bool seenManifest = false;
+  const auto count = mz_zip_reader_get_num_files(zip);
+  for (mz_uint i = 0; i < count; ++i) {
+    std::string name;
+    mz_zip_archive_file_stat stat{};
+    if (!zipEntryName(zip, i, &name) || !mz_zip_reader_file_stat(zip, i, &stat))
+      return VoidResult::failure("无法读取备份条目信息 #" + std::to_string(i));
+    if (!BackupService::isSafeZipEntry(name))
+      return VoidResult::failure("备份包含不安全路径: " + name);
+    if (stat.m_is_directory) continue;
+    if (name == kManifestName) {
+      if (seenManifest) return VoidResult::failure("备份清单重复");
+      seenManifest = true;
+      continue;
+    }
+    std::replace(name.begin(), name.end(), '\\', '/');
+    constexpr std::string_view prefix = "saves/";
+    const auto slash = name.find('/', prefix.size());
+    if (!name.starts_with(prefix) || slash == std::string::npos || slash + 1 == name.size())
+      return VoidResult::failure("备份条目不属于存档目录: " + name);
+    std::size_t index = 0;
+    const auto end = name.data() + slash;
+    auto parsed = std::from_chars(name.data() + prefix.size(), end, index);
+    if (parsed.ec != std::errc{} || parsed.ptr != end || index >= remaining.size() ||
+        (slash > prefix.size() + 1 && name[prefix.size()] == '0'))
+      return VoidResult::failure("备份来源索引无效: " + name);
+    auto& source = remaining[index];
+    if (source.files == 0 || stat.m_uncomp_size > source.bytes)
+      return VoidResult::failure("备份条目超出清单记录: " + name);
+    --source.files;
+    source.bytes -= stat.m_uncomp_size;
+  }
+  if (!seenManifest) return VoidResult::failure("备份清单名称不匹配");
+  for (std::size_t i = 0; i < remaining.size(); ++i) {
+    if (remaining[i].files || remaining[i].bytes)
+      return VoidResult::failure("备份清单不匹配: saves/" + std::to_string(i));
+  }
+  return VoidResult::success();
 }
 
 // Joins an already-validated entry name onto root, skipping empty and "."
@@ -369,6 +523,35 @@ bool appendSafeEntryPath(const std::filesystem::path& root,
   return true;
 }
 
+// A junction skipped by the safety snapshot must never redirect restore
+// writes. Also reject files with another link outside the snapshot.
+bool safeDestination(const std::filesystem::path& root,
+                     const std::filesystem::path& relative) {
+  auto current = root;
+  for (const auto& component : relative) {
+    current /= component;
+    const DWORD attrs = GetFileAttributesW(current.c_str());
+    if (attrs == INVALID_FILE_ATTRIBUTES) {
+      const DWORD error = GetLastError();
+      return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+    }
+    if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) return false;
+    if (!(attrs & FILE_ATTRIBUTE_DIRECTORY)) {
+      std::error_code ec;
+      if (std::filesystem::hard_link_count(current, ec) != 1 || ec) return false;
+    }
+  }
+  return true;
+}
+
+bool overlapsBackups(const std::filesystem::path& root,
+                     const std::filesystem::path& backups) {
+  auto a = path::normalizeForCompare(describe(root));
+  auto b = path::normalizeForCompare(describe(backups));
+  if (a.empty() || b.empty()) return true;
+  return path::isSameOrChildKey(a, b) || path::isSameOrChildKey(b, a);
+}
+
 VoidResult copyTreeContents(const std::filesystem::path& sourceDir,
                             const std::filesystem::path& targetDir,
                             std::vector<std::filesystem::path>& added) {
@@ -393,6 +576,9 @@ VoidResult copyTreeContents(const std::filesystem::path& sourceDir,
     const std::filesystem::path relative =
         entryPath.lexically_relative(sourceDir);
     const std::filesystem::path target = targetDir / relative;
+    if (!safeDestination(targetDir, relative)) {
+      return VoidResult::failure("还原目标不可安全写入: " + describe(target));
+    }
 
     std::error_code typeEc;
     if (it->is_directory(typeEc)) {
@@ -455,16 +641,20 @@ Result<BackupRecord> BackupService::createBackup(
       return ResultType::failure("存档路径不存在或不是目录: " + savePath.path);
     }
 
+    if (!root.is_absolute() || overlapsBackups(root, dataDir_ / kBackupsDir) ||
+        !safeDestination(root.root_path(), root.relative_path())) {
+      return ResultType::failure("存档目录必须为绝对路径，不能包含重解析点或与备份目录重叠: " + savePath.path);
+    }
     SourceInfo source;
     source.path = savePath.path;
     source.label = savePath.label;
     auto collected = collectFiles(root, &source.files, &source.sizeBytes);
     if (!collected.ok) return ResultType::failure(collected.error);
-    std::sort(source.files.begin(), source.files.end());
+    sortFiles(source.files);
     source.fileCount = static_cast<int>(source.files.size());
     source.relativeEntries.reserve(source.files.size());
-    for (const std::filesystem::path& file : source.files) {
-      source.relativeEntries.push_back(relativeEntryName(root, file));
+    for (const auto& file : source.files) {
+      source.relativeEntries.push_back(relativeEntryName(root, file.path));
     }
     totalFiles += source.fileCount;
     sources.push_back(std::move(source));
@@ -478,8 +668,8 @@ Result<BackupRecord> BackupService::createBackup(
     if (!records.value.empty()) {
       ZipReader reader;
       std::string text;
-      if (reader.open(path::fromUtf8(records.value.front().zipPath)) &&
-          readZipEntry(&reader.archive, kManifestName, &text)) {
+      if (reader.openFile(path::fromUtf8(records.value.front().zipPath)) &&
+          readManifest(&reader.archive, &text)) {
         auto parsed = parseManifest(text, records.value.front().zipPath);
         bool same = parsed.ok && parsed.value.gameId == game.id &&
                     parsed.value.sources.size() == sources.size() &&
@@ -487,16 +677,24 @@ Result<BackupRecord> BackupService::createBackup(
         for (std::size_t i = 0; same && i < sources.size(); ++i) {
           const auto& src = sources[i];
           const auto& old = parsed.value.sources[i];
-          same = old.path == src.path && old.fileCount == src.fileCount &&
+          same = old.index == static_cast<int>(i) && old.path == src.path &&
+                 old.fileCount == src.fileCount &&
                  old.sizeBytes == src.sizeBytes;
           for (std::size_t j = 0; same && j < src.files.size(); ++j) {
-            std::string current, saved;
-            auto name = "saves/" + std::to_string(i) + "/" + src.relativeEntries[j];
-            same = readFileBytes(src.files[j], &current) &&
-                   readZipEntry(&reader.archive, name.c_str(), &saved) && current == saved;
+            const auto& file = src.files[j];
+            SaveInput input(file);
+            if (!input.matches(file))
+              return ResultType::failure("存档正被写入、已变化或无法读取，请稍后重试: " +
+                                         describe(file.path));
+            const auto name = "saves/" + std::to_string(i) + "/" + src.relativeEntries[j];
+            same = input.equals(&reader.archive, name, file.size);
           }
         }
-        if (same) return ResultType::success({});
+        if (same) {
+          if (!sourcesUnchanged(sources))
+            return ResultType::failure("比较期间存档发生变化，请重试");
+          return ResultType::success({});
+        }
       }
     }
   }
@@ -512,35 +710,8 @@ Result<BackupRecord> BackupService::createBackup(
                              {"appVersion", kAppVersion},
                              {"sources", std::move(sourcesJson)}};
   const std::string manifestText = manifest.dump(2);
-
-  ZipWriter writer;
-  if (!writer.begin()) {
-    return ResultType::failure("无法初始化 zip 写入器");
-  }
-  if (!mz_zip_writer_add_mem(&writer.archive, kManifestName,
-                             manifestText.data(), manifestText.size(),
-                             kCompressionLevel)) {
-    return ResultType::failure("写入备份清单失败");
-  }
-  for (std::size_t i = 0; i < sources.size(); ++i) {
-    for (std::size_t j = 0; j < sources[i].files.size(); ++j) {
-      std::string data;
-      if (!readFileBytes(sources[i].files[j], &data)) {
-        return ResultType::failure("读取存档文件失败: " +
-                                   describe(sources[i].files[j]));
-      }
-      const std::string entryName =
-          std::string(kSavesDir) + "/" + std::to_string(i) + "/" +
-          sources[i].relativeEntries[j];
-      if (!mz_zip_writer_add_mem(&writer.archive, entryName.c_str(),
-                                 data.data(), data.size(),
-                                 kCompressionLevel)) {
-        return ResultType::failure("压缩条目失败: " + entryName);
-      }
-    }
-  }
-  if (!writer.finalize()) {
-    return ResultType::failure("完成 zip 失败");
+  if (manifestText.size() > kMaxManifestBytes) {
+    return ResultType::failure("备份清单超过 4 MiB，请检查存档路径及标签");
   }
 
   const std::filesystem::path backupDir =
@@ -552,31 +723,59 @@ Result<BackupRecord> BackupService::createBackup(
                                ": " + ec.message());
   }
 
-  const std::string stem = backupStamp(nowIso);
-  const std::filesystem::path finalPath =
-      backupDir / path::fromUtf8(stem + ".zip");
-  std::filesystem::path tempPath = finalPath;
-  tempPath += ".tmp";
-
-  if (!writeFileBytes(tempPath, writer.buffer, writer.bufferSize)) {
-    std::error_code removeEc;
-    std::filesystem::remove(tempPath, removeEc);
-    return ResultType::failure("写入备份临时文件失败: " + describe(tempPath));
+  // Never replace a selected archive with its own pre-restore snapshot.
+  // A private staging file also keeps concurrent publishers independent.
+  const auto token = newUuid();
+  if (token.empty()) return ResultType::failure("无法生成备份临时文件名");
+  const auto tempPath = backupDir / path::fromUtf8(token + ".tmp");
+  ZipWriter writer;
+  if (!writer.begin(tempPath)) {
+    return ResultType::failure("无法初始化 zip 写入器");
   }
-  if (!MoveFileExW(tempPath.c_str(), finalPath.c_str(),
-                   MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-    const DWORD lastError = GetLastError();
-    std::error_code removeEc;
-    std::filesystem::remove(tempPath, removeEc);
-    return ResultType::failure("保存备份失败: " + describe(finalPath) +
-                               " (Win32 error " + std::to_string(lastError) +
-                               ")");
+  if (!mz_zip_writer_add_mem(&writer.archive, kManifestName,
+                             manifestText.data(), manifestText.size(),
+                             kCompressionLevel)) {
+    return ResultType::failure("写入备份清单失败");
+  }
+  for (std::size_t i = 0; i < sources.size(); ++i) {
+    for (std::size_t j = 0; j < sources[i].files.size(); ++j) {
+      const auto& file = sources[i].files[j];
+      SaveInput input(file);
+      if (!input.matches(file)) {
+        return ResultType::failure("存档正被写入、已变化或无法读取，请稍后重试: " +
+                                   describe(file.path));
+      }
+      const std::string entryName = std::string(kSavesDir) + "/" +
+          std::to_string(i) + "/" + sources[i].relativeEntries[j];
+      if (!input.add(&writer.archive, entryName, file.size)) {
+        return ResultType::failure("读取或压缩存档失败: " + entryName);
+      }
+    }
+  }
+  if (!writer.finalize()) return ResultType::failure("写入备份临时文件失败");
+  if (!sourcesUnchanged(sources))
+    return ResultType::failure("备份期间存档发生变化，请重试");
+  if (!writer.closeForPublish()) return ResultType::failure("关闭备份临时文件失败");
+  const auto zipSize = std::filesystem::file_size(tempPath, ec);
+  if (ec) return ResultType::failure("读取备份大小失败: " + ec.message());
+
+  const auto stamp = backupStamp(nowIso);
+  const auto tick = time::currentFileTime();
+  std::string stem;
+  std::filesystem::path finalPath;
+  for (unsigned attempt = 0;; ++attempt) {
+    stem = stamp + "-" + std::to_string(tick + attempt);
+    finalPath = backupDir / path::fromUtf8(stem + ".zip");
+    if (MoveFileExW(tempPath.c_str(), finalPath.c_str(), MOVEFILE_WRITE_THROUGH)) break;
+    const DWORD error = GetLastError();
+    if ((error != ERROR_ALREADY_EXISTS && error != ERROR_FILE_EXISTS) ||
+        attempt >= 1024) {
+      return ResultType::failure("保存备份失败: " + describe(finalPath) +
+                                 " (Win32 error " + std::to_string(error) + ")");
+    }
   }
 
-  uint64_t zipSize = static_cast<uint64_t>(writer.bufferSize);
-  std::error_code sizeEc;
-  const uintmax_t onDisk = std::filesystem::file_size(finalPath, sizeEc);
-  if (!sizeEc) zipSize = static_cast<uint64_t>(onDisk);
+  writer.tempPath.clear();
 
   std::error_code absEc;
   const std::filesystem::path absolute =
@@ -606,16 +805,18 @@ Result<std::vector<BackupRecord>> BackupService::listBackups(
 
   const std::filesystem::path backupDir =
       dataDir_ / kBackupsDir / path::fromUtf8(gameId);
-  std::error_code dirEc;
-  if (!std::filesystem::is_directory(backupDir, dirEc)) {
-    return ResultType::success({});  // no backups yet
+  std::error_code ec;
+  const auto status = std::filesystem::status(backupDir, ec);
+  if (ec == std::errc::no_such_file_or_directory ||
+      (!ec && !std::filesystem::exists(status))) {
+    return ResultType::success({});
+  }
+  if (ec || !std::filesystem::is_directory(status)) {
+    return ResultType::failure("无法访问备份目录: " + describe(backupDir));
   }
 
   std::vector<BackupRecord> records;
-  std::error_code ec;
-  std::filesystem::directory_iterator it(
-      backupDir, std::filesystem::directory_options::skip_permission_denied,
-      ec);
+  std::filesystem::directory_iterator it(backupDir, ec);
   const std::filesystem::directory_iterator end;
   while (!ec && it != end) {
     const std::filesystem::path zipPath = it->path();
@@ -625,13 +826,12 @@ Result<std::vector<BackupRecord>> BackupService::listBackups(
       std::string manifestText;
       // Listing only needs the manifest; do not read save payloads from disk.
       if (reader.openFile(zipPath) &&
-          readZipEntry(&reader.archive, kManifestName, &manifestText)) {
+          readManifest(&reader.archive, &manifestText)) {
         auto parsed = parseManifest(manifestText, describe(zipPath));
-        if (parsed.ok) {  // corrupt archives are skipped
+        if (parsed.ok && parsed.value.gameId == gameId) {
           BackupRecord record;
           record.id = path::toUtf8(zipPath.stem());
-          record.gameId =
-              parsed.value.gameId.empty() ? gameId : parsed.value.gameId;
+          record.gameId = gameId;
           record.createdAt = parsed.value.createdAt;
           record.fileCount = 0;
           for (const ManifestSource& source : parsed.value.sources) {
@@ -652,6 +852,9 @@ Result<std::vector<BackupRecord>> BackupService::listBackups(
     it.increment(ec);
   }
 
+  if (ec) {
+    return ResultType::failure("无法完整读取备份列表: " + describe(backupDir));
+  }
   std::sort(records.begin(), records.end(),
             [](const BackupRecord& a, const BackupRecord& b) {
               if (a.createdAt != b.createdAt) return a.createdAt > b.createdAt;
@@ -665,13 +868,13 @@ VoidResult BackupService::restoreBackup(
     bool* writeStarted) {
   if (writeStarted) *writeStarted = false;
   ZipReader reader;
-  if (!reader.open(path::fromUtf8(record.zipPath))) {
+  if (!reader.openFile(path::fromUtf8(record.zipPath))) {
     return VoidResult::failure("无法读取备份文件: " + record.zipPath);
   }
 
   std::string manifestText;
-  if (!readZipEntry(&reader.archive, kManifestName, &manifestText)) {
-    return VoidResult::failure("备份缺少 " + std::string(kManifestName));
+  if (!readManifest(&reader.archive, &manifestText)) {
+    return VoidResult::failure("备份清单缺失、损坏或超过 4 MiB");
   }
   auto parsed = parseManifest(manifestText, record.zipPath);
   if (!parsed.ok) return VoidResult::failure(parsed.error);
@@ -686,17 +889,9 @@ VoidResult BackupService::restoreBackup(
         std::to_string(manifest.sources.size()) + ") 不一致");
   }
 
-  // Validate every entry name before anything is written to disk.
+  auto checked = checkArchiveEntries(&reader.archive, manifest);
+  if (!checked.ok) return checked;
   const mz_uint entryCount = mz_zip_reader_get_num_files(&reader.archive);
-  for (mz_uint i = 0; i < entryCount; ++i) {
-    std::string name;
-    if (!zipEntryName(&reader.archive, i, &name)) {
-      return VoidResult::failure("无法读取备份条目名 #" + std::to_string(i));
-    }
-    if (!isSafeZipEntry(name)) {
-      return VoidResult::failure("备份包含不安全路径: " + name);
-    }
-  }
 
   // The archive maps saves/<i> onto targets[i]. Since the user may have
   // edited a save path after the backup was taken, verify the actual path
@@ -731,8 +926,7 @@ VoidResult BackupService::restoreBackup(
       std::to_string(tempCounter.fetch_add(1));
   const std::filesystem::path tempRoot =
       backupsDir / path::fromUtf8(tempName);
-  std::filesystem::create_directories(tempRoot, ec);
-  if (ec) {
+  if (!std::filesystem::create_directory(tempRoot, ec)) {
     return VoidResult::failure("创建备份临时目录失败: " +
                                describe(tempRoot) + ": " + ec.message());
   }
@@ -754,7 +948,7 @@ VoidResult BackupService::restoreBackup(
     if (!mz_zip_reader_file_stat(&reader.archive, i, &stat)) {
       return VoidResult::failure("无法读取备份条目信息: " + name);
     }
-    if (stat.m_is_directory) continue;
+    if (stat.m_is_directory || name == kManifestName) continue;
 
     std::filesystem::path outPath;
     if (!appendSafeEntryPath(tempRoot, name, &outPath)) {
@@ -768,14 +962,8 @@ VoidResult BackupService::restoreBackup(
                                  dirEc.message());
     }
 
-    std::string data(static_cast<std::size_t>(stat.m_uncomp_size), '\0');
-    if (!data.empty() &&
-        !mz_zip_reader_extract_to_mem(&reader.archive, i, data.data(),
-                                      data.size(), 0)) {
+    if (!mz_zip_reader_extract_to_file(&reader.archive, i, path::toUtf8(outPath).c_str(), 0)) {
       return VoidResult::failure("解压备份条目失败: " + name);
-    }
-    if (!writeFileBytes(outPath, data.data(), data.size())) {
-      return VoidResult::failure("写入临时文件失败: " + describe(outPath));
     }
   }
 
@@ -786,12 +974,21 @@ VoidResult BackupService::restoreBackup(
     if (targetDir.empty()) {
       return VoidResult::failure("还原目标路径为空");
     }
+    if (!targetDir.is_absolute() || overlapsBackups(targetDir, backupsDir) ||
+        !safeDestination(targetDir.root_path(), targetDir.relative_path())) {
+      return VoidResult::failure("还原目标目录不安全: " + describe(targetDir));
+    }
     const auto& expected = manifest.sources[i];
-    std::vector<std::filesystem::path> files;
+    std::vector<SaveFile> files;
     uint64_t bytes = 0;
     if (std::filesystem::exists(sourceDir, ec)) {
       auto scanned = collectFiles(sourceDir, &files, &bytes);
       if (!scanned.ok) return scanned;
+      for (const auto& file : files) {
+        if (!safeDestination(targetDir, file.path.lexically_relative(sourceDir))) {
+          return VoidResult::failure("还原目标包含链接或无法访问: " + describe(file.path));
+        }
+      }
     }
     if (ec || expected.index != static_cast<int>(i) ||
         expected.fileCount != static_cast<int>(files.size()) || expected.sizeBytes != bytes) {
@@ -869,7 +1066,8 @@ bool BackupService::isSafeZipEntry(const std::string& entryName) {
         slash == std::string::npos
             ? std::string_view(name).substr(start)
             : std::string_view(name).substr(start, slash - start);
-    if (segment == ".." || isDotsAndSpacesSegment(segment)) return false;
+    if ((!segment.empty() && (segment.back() == '.' || segment.back() == ' ')) ||
+        isDotsAndSpacesSegment(segment)) return false;
     if (slash == std::string::npos) break;
     start = slash + 1;
   }

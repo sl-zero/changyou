@@ -100,7 +100,15 @@ bool isDedicatedSaveExtension(const std::string& extension) {
   std::string ext = asciiLower(extension);
   if (!ext.empty() && ext.front() == '.') ext.erase(0, 1);
   return ext == "sav" || ext == "save" || ext == "srm" ||
-         ext == "ksd" || ext == "rpgsave" || ext == "rmmzsave";
+         ext == "ksd" || ext == "rpgsave" || ext == "rmmzsave" ||
+         ext == "pcsave" || ext == "pcgsave";
+}
+
+bool isSlotDataFile(const std::string& extension, const std::string& directory) {
+  if (asciiLower(extension) != ".dat") return false;
+  const auto dir = asciiLower(directory);
+  return dir == "save" || dir == "saves" || dir == "savedata" ||
+         dir.starts_with("save_") || dir == "存档" || dir == "セーブ";
 }
 
 bool isSaveLikeExtension(const std::string& extension) {

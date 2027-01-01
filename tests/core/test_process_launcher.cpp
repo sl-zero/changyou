@@ -45,3 +45,19 @@ TEST(ProcessLauncher, MissingExeFails) {
                               cy::path::toUtf8(tmp.path())});
   EXPECT_FALSE(r.ok);
 }
+
+TEST(ProcessLauncher, StoppingTrackingLeavesGameAlive) {
+  auto exe = testGame();
+  auto launched = cy::launchProcess({cy::path::toUtf8(exe), "--sleep-ms 950",
+                                     cy::path::toUtf8(exe.parent_path())});
+  ASSERT_TRUE(launched.ok) << launched.error;
+  const HANDLE child = OpenProcess(SYNCHRONIZE, FALSE, launched.value.pid);
+  ASSERT_NE(child, nullptr);
+  auto waited = cy::waitForProcessTree(launched.value.job, [] { return true; }, 20);
+  EXPECT_FALSE(waited.ok);
+  EXPECT_EQ(waited.error, "cancelled");
+  launched.value.close();
+  EXPECT_EQ(WaitForSingleObject(child, 100), WAIT_TIMEOUT);
+  EXPECT_EQ(WaitForSingleObject(child, 5000), WAIT_OBJECT_0);
+  CloseHandle(child);
+}

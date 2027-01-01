@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 #include <fstream>
+#include <future>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -11,6 +13,18 @@
 static std::string readAll(const std::filesystem::path& p) {
   std::ifstream in(p, std::ios::binary);
   return {std::istreambuf_iterator<char>(in), {}};
+}
+
+TEST(BackupService, MissingAndInvalidListingAreDistinct) {
+  TempDir tmp;
+  cy::BackupService service(tmp.path());
+  auto missing = service.listBackups("no-archives");
+  ASSERT_TRUE(missing.ok);
+  EXPECT_TRUE(missing.value.empty());
+  writeFile(tmp.path() / "backups" / "invalid", "preserve");
+  const auto invalid = service.listBackups("invalid");
+  EXPECT_FALSE(invalid.ok);
+  EXPECT_EQ(readAll(tmp.path() / "backups" / "invalid"), "preserve");
 }
 
 TEST(BackupService, RoundTripRestoresFiles) {
@@ -41,6 +55,8 @@ TEST(BackupService, RejectsUnsafeZipEntries) {
   EXPECT_FALSE(cy::BackupService::isSafeZipEntry("/abs/evil.txt"));
   EXPECT_FALSE(cy::BackupService::isSafeZipEntry("C:\\evil.txt"));
   EXPECT_FALSE(cy::BackupService::isSafeZipEntry("a/../../b.txt"));
+  EXPECT_FALSE(cy::BackupService::isSafeZipEntry("saves/0/slot1.sav."));
+  EXPECT_FALSE(cy::BackupService::isSafeZipEntry("saves/0/slot1.sav "));
   EXPECT_TRUE(cy::BackupService::isSafeZipEntry("saves/0/slot1.sav"));
 }
 
@@ -318,4 +334,306 @@ TEST(BackupService, DeleteBackupRemovesArchiveAndSidecarOnly) {
   EXPECT_FALSE(svc.deleteBackup("g1", backup.value.id).ok);
   EXPECT_FALSE(svc.deleteBackup("..", "x").ok);
   EXPECT_FALSE(svc.deleteBackup("g1", "..").ok);
+}
+
+TEST(BackupService, SameSecondPreservesOriginalAndUsesLatestForDedupe) {
+  TempDir tmp;
+  const auto root = tmp.path() / "save";
+  cy::Game game;
+  game.id = "g1";
+  game.savePaths = {{cy::path::toUtf8(root), "A", true}};
+  cy::BackupService service(tmp.path() / "data");
+  const auto stamp = "2026-12-05T21:30:00+08:00";
+  cy::BackupRecord first, last;
+  for (int i = 0; i < 12; ++i) {
+    writeFile(root / "slot.sav", std::to_string(i));
+    auto b = service.createBackup(game, stamp);
+    ASSERT_TRUE(b.ok) << b.error;
+    if (!i) first = b.value;
+    last = b.value;
+  }
+  const auto listed = service.listBackups(game.id);
+  ASSERT_TRUE(listed.ok);
+  ASSERT_EQ(listed.value.size(), 12u);
+  EXPECT_EQ(listed.value.front().id, last.id);
+  auto duplicate = service.createBackup(game, stamp, true);
+  ASSERT_TRUE(duplicate.ok);
+  EXPECT_TRUE(duplicate.value.id.empty());
+  ASSERT_TRUE(service.restoreBackup(first, game.savePaths).ok);
+  EXPECT_EQ(readAll(root / "slot.sav"), "0");
+}
+
+TEST(BackupService, ForeignGameArchiveNotListed) {
+  TempDir tmp;
+  cy::Game game;
+  game.id = "a";
+  game.savePaths = {{cy::path::toUtf8(tmp.path() / "save"), "A", true}};
+  writeFile(tmp.path() / "save/slot.sav", "a");
+  cy::BackupService service(tmp.path());
+  auto b = service.createBackup(game, "2026-12-05T21:30:00+08:00");
+  ASSERT_TRUE(b.ok);
+  std::filesystem::create_directories(tmp.path() / "backups/b");
+  std::filesystem::copy_file(cy::path::fromUtf8(b.value.zipPath),
+                             tmp.path() / "backups/b/other.zip");
+  EXPECT_TRUE(service.listBackups("b").value.empty());
+}
+
+TEST(BackupService, BackupTreeCannotBeItsOwnSource) {
+  TempDir tmp;
+  cy::Game game;
+  game.id = "g";
+  game.savePaths = {{cy::path::toUtf8(tmp.path()), "A", true}};
+  writeFile(tmp.path() / "slot.sav", "a");
+  cy::BackupService service(tmp.path() / "data");
+  EXPECT_FALSE(service.createBackup(game, "2026-12-05T21:30:00+08:00", true).ok);
+}
+
+TEST(BackupService, HardLinkRefusedBeforeWrites) {
+  TempDir tmp;
+  auto slot = tmp.path() / "save/slot.sav";
+  auto other = tmp.path() / "outside.sav";
+  writeFile(slot, "old");
+  cy::Game game;
+  game.id = "g";
+  game.savePaths = {{cy::path::toUtf8(slot.parent_path()), "A", true}};
+  cy::BackupService service(tmp.path());
+  auto b = service.createBackup(game, "2026-12-05T21:30:00+08:00");
+  ASSERT_TRUE(b.ok);
+  writeFile(slot, "current");
+  std::filesystem::create_hard_link(slot, other);
+  bool started = false;
+  EXPECT_FALSE(service.restoreBackup(b.value, game.savePaths, &started).ok);
+  EXPECT_FALSE(started);
+  EXPECT_EQ(readAll(other), "current");
+}
+
+TEST(BackupService, ConcurrentPublishersKeepDistinctArchives) {
+  TempDir tmp;
+  cy::Game game;
+  game.id = "shared";
+  const auto dir = tmp.path() / "save";
+  game.savePaths = {{cy::path::toUtf8(dir), "A", true}};
+  writeFile(dir / "slot.sav", "before");
+  cy::BackupService service(tmp.path());
+  std::vector<std::future<cy::Result<cy::BackupRecord>>> jobs;
+  for (int i = 0; i < 8; ++i) {
+    jobs.push_back(std::async(std::launch::async, [&] {
+      return service.createBackup(game, "2026-12-05T21:30:00+08:00");
+    }));
+  }
+  std::set<std::string> ids;
+  for (auto& job : jobs) {
+    auto created = job.get();
+    ASSERT_TRUE(created.ok) << created.error;
+    EXPECT_TRUE(ids.insert(created.value.id).second);
+  }
+  auto listed = service.listBackups(game.id);
+  ASSERT_TRUE(listed.ok);
+  ASSERT_EQ(listed.value.size(), jobs.size());
+  for (const auto& record : listed.value) {
+    writeFile(dir / "slot.sav", "after");
+    ASSERT_TRUE(service.restoreBackup(record, game.savePaths).ok);
+    EXPECT_EQ(readAll(dir / "slot.sav"), "before");
+  }
+}
+
+TEST(BackupService, ActiveWriterDoesNotPublishOrDedupePartialSaves) {
+  TempDir tmp;
+  auto root = tmp.path() / "save";
+  writeFile(root / "a.sav", "ok");
+  auto slot = root / "b.sav";
+  writeFile(slot, "old");
+  cy::Game game;
+  game.id = "active";
+  game.savePaths = {{cy::path::toUtf8(root), "A", true}};
+  cy::BackupService service(tmp.path());
+  const auto stamp = "2026-12-05T21:30:00+08:00";
+  auto initial = service.createBackup(game, stamp);
+  ASSERT_TRUE(initial.ok);
+  auto writer = CreateFileW(slot.c_str(), GENERIC_WRITE,
+      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+      nullptr, OPEN_EXISTING, 0, nullptr);
+  ASSERT_NE(writer, INVALID_HANDLE_VALUE);
+  auto dedupe = service.createBackup(game, stamp, true);
+  DWORD written = 0;
+  EXPECT_TRUE(WriteFile(writer, "new", 3, &written, nullptr));
+  EXPECT_EQ(written, 3u);
+  auto partial = service.createBackup(game, stamp);
+  CloseHandle(writer);
+  EXPECT_FALSE(dedupe.ok);
+  EXPECT_FALSE(partial.ok);
+  auto listed = service.listBackups(game.id);
+  ASSERT_TRUE(listed.ok);
+  EXPECT_EQ(listed.value.size(), 1u);
+  for (auto& entry : std::filesystem::directory_iterator(tmp.path() / "backups/active"))
+    EXPECT_EQ(entry.path().extension(), ".zip");
+  auto retry = service.createBackup(game, stamp, true);
+  ASSERT_TRUE(retry.ok) << retry.error;
+  EXPECT_FALSE(retry.value.id.empty());
+  EXPECT_EQ(readAll(slot), "new");
+}
+
+TEST(BackupService, BinaryChunkBoundariesAndChangedLastByte) {
+  TempDir tmp;
+  auto root = tmp.path() / "存档";
+  std::vector<std::pair<std::filesystem::path, std::string>> files;
+  for (int size : {0, 1, 3, 4, 32767, 32768, 65535, 65536, 65537, 262147}) {
+    auto slot = root / "进度" / (std::to_string(size) + ".sav");
+    std::string bytes(size, '\0');
+    for (int i = 0; i < size; ++i) bytes[i] = static_cast<char>((i * 31) % 256);
+    writeFile(slot, bytes);
+    files.emplace_back(slot, std::move(bytes));
+  }
+  cy::Game game;
+  game.id = "chunks";
+  game.savePaths = {{cy::path::toUtf8(root), "A", true}};
+  cy::BackupService service(tmp.path());
+  const auto stamp = "2026-12-05T21:30:00+08:00";
+  auto first = service.createBackup(game, stamp);
+  ASSERT_TRUE(first.ok) << first.error;
+  auto skipped = service.createBackup(game, stamp, true);
+  ASSERT_TRUE(skipped.ok);
+  EXPECT_TRUE(skipped.value.id.empty());
+  auto changed = files.back().second;
+  changed.back() ^= 1;
+  writeFile(files.back().first, changed);
+  auto second = service.createBackup(game, stamp, true);
+  ASSERT_TRUE(second.ok) << second.error;
+  ASSERT_FALSE(second.value.id.empty());
+  for (const auto& [file, bytes] : files) writeFile(file, "overwritten");
+  auto r = service.restoreBackup(first.value, game.savePaths);
+  ASSERT_TRUE(r.ok) << r.error;
+  for (const auto& [file, bytes] : files) EXPECT_EQ(readAll(file), bytes);
+}
+
+TEST(BackupService, LegacyArchiveSurvivesAnInterruptedPublish) {
+  TempDir tmp;
+  const auto saves = tmp.path() / "save";
+  const auto folder = tmp.path() / "backups/g1";
+  const auto archive = folder / "20261205-213000.zip";
+  writeFile(saves / "slot.sav", "new");
+  auto manifest = nlohmann::json::parse(backupManifest(1));
+  manifest["sources"][0]["path"] = cy::path::toUtf8(saves);
+  ASSERT_TRUE(makeZip(archive, {{"changyou-backup.json", manifest.dump()},
+                               {"saves/0/slot.sav", "old"}}));
+  // Both generations of staging files are deliberately not ZIP records.
+  std::filesystem::copy_file(archive, folder / "20261205-213001.zip.tmp");
+  std::filesystem::copy_file(archive, folder / "stage.tmp");
+  writeFile(folder / "truncated.zip", readAll(archive).substr(0, 32));
+  cy::BackupService service(tmp.path());
+  auto listed = service.listBackups("g1");
+  ASSERT_TRUE(listed.ok);
+  ASSERT_EQ(listed.value.size(), 1u);
+  EXPECT_EQ(listed.value.front().id, "20261205-213000");
+  auto restored = service.restoreBackup(listed.value.front(),
+                                       {{cy::path::toUtf8(saves), "A", true}});
+  ASSERT_TRUE(restored.ok) << restored.error;
+  EXPECT_EQ(readAll(saves / "slot.sav"), "old");
+}
+
+TEST(BackupService, DamagedPayloadCannotSuppressBackupOrOverwriteSaves) {
+  TempDir tmp;
+  const auto root = tmp.path() / "save";
+  const auto file = root / "slot.sav";
+  const std::string bytes("\x01\0\xfe", 3);
+  writeFile(file, bytes);
+  cy::Game game;
+  game.id = "crc";
+  game.savePaths = {{cy::path::toUtf8(root), "A", true}};
+  cy::BackupService service(tmp.path());
+  auto original = service.createBackup(game, "2026-12-05T21:30:00+08:00");
+  ASSERT_TRUE(original.ok) << original.error;
+  const auto zip = cy::path::fromUtf8(original.value.zipPath);
+  auto contents = readAll(zip);
+  // miniz stores three-byte payloads without compression.
+  auto name = contents.find("saves/0/slot.sav");
+  ASSERT_NE(name, std::string::npos);
+  auto pos = contents.find(bytes, name);
+  ASSERT_NE(pos, std::string::npos);
+  contents[pos] ^= 1;
+  writeFile(zip, contents);
+  bool wrote = false;
+  auto r = service.restoreBackup(original.value, game.savePaths, &wrote);
+  EXPECT_FALSE(r.ok);
+  EXPECT_FALSE(wrote);
+  EXPECT_EQ(readAll(file), bytes);
+  auto replacement = service.createBackup(game, "2026-12-05T21:31:00+08:00", true);
+  ASSERT_TRUE(replacement.ok);
+  EXPECT_FALSE(replacement.value.id.empty());
+  for (auto& entry : std::filesystem::directory_iterator(tmp.path() / "backups"))
+    EXPECT_EQ(entry.path().filename(), "crc");
+}
+
+TEST(BackupService, BoundsManifestBeforeReadingOrPublishing) {
+  TempDir tmp;
+  const auto saves = tmp.path() / "save";
+  writeFile(saves / "slot.sav", "now");
+  const auto zip = tmp.path() / "data/backups/g1/large-metadata.zip";
+  const std::string padding(4 * 1024 * 1024, ' ');
+  auto manifest = nlohmann::json::parse(backupManifest(1));
+  manifest["sources"][0]["path"] = cy::path::toUtf8(saves);
+  ASSERT_TRUE(makeZip(zip, {{"changyou-backup.json", manifest.dump() + padding},
+                            {"saves/0/slot.sav", "old"}}));
+
+  cy::BackupService service(tmp.path() / "data");
+  auto listed = service.listBackups("g1");
+  ASSERT_TRUE(listed.ok);
+  EXPECT_TRUE(listed.value.empty());
+  cy::BackupRecord record;
+  record.zipPath = cy::path::toUtf8(zip);
+  cy::Game game;
+  game.id = "g1";
+  game.savePaths = {{cy::path::toUtf8(saves), padding, true}};
+  EXPECT_FALSE(service.restoreBackup(record, game.savePaths).ok);
+  EXPECT_EQ(readAll(saves / "slot.sav"), "now");
+  EXPECT_FALSE(service.createBackup(game, "2026-12-05T21:30:00Z").ok);
+  for (const auto& entry : std::filesystem::directory_iterator(zip.parent_path())) {
+    EXPECT_EQ(entry.path().filename(), zip.filename());
+  }
+}
+
+TEST(BackupService, RejectsAmbiguousAndUndeclaredPayloadsBeforeWriting) {
+  TempDir tmp;
+  auto save = tmp.path() / "save";
+  auto archive = tmp.path() / "archive.zip";
+  cy::BackupService service(tmp.path() / "data");
+  cy::BackupRecord record;
+  record.gameId = "g1";
+  record.zipPath = cy::path::toUtf8(archive);
+  auto manifest = nlohmann::json::parse(backupManifest(1));
+  manifest["sources"][0]["path"] = cy::path::toUtf8(save);
+  const std::string json = manifest.dump();
+  const std::vector<std::pair<std::string, std::string>> extras{
+      {"saves/0/slot.sav", "two"}, {"saves/0/SLOT.SAV", "two"},
+      {"saves/1/unused.sav", "two"}, {"changyou-backup.json", json}};
+  for (const auto& extra : extras) {
+    SCOPED_TRACE(extra.first);
+    writeFile(save / "slot.sav", "now");
+    ASSERT_TRUE(makeZip(archive, {{"changyou-backup.json", json},
+                                 {"saves/0/slot.sav", "one"}, extra}));
+    bool started = false;
+    auto result = service.restoreBackup(record, {{cy::path::toUtf8(save), "A", true}},
+                                        &started);
+    EXPECT_FALSE(result.ok);
+    EXPECT_FALSE(started);
+    EXPECT_EQ(readAll(save / "slot.sav"), "now");
+  }
+}
+
+TEST(BackupService, InvalidManifestCountersAreNotListed) {
+  TempDir tmp;
+  const auto zip = tmp.path() / "backups/g1/invalid.zip";
+  cy::BackupService service(tmp.path());
+  for (const auto& [key, value] : std::vector<std::pair<std::string, nlohmann::json>>{
+           {"fileCount", -1}, {"fileCount", 1.5}, {"fileCount", 4294967297ULL},
+           {"sizeBytes", -1}, {"index", 1}, {"index", false}}) {
+    SCOPED_TRACE(key + "=" + value.dump());
+    auto manifest = nlohmann::json::parse(backupManifest(1));
+    manifest["sources"][0][key] = value;
+    ASSERT_TRUE(makeZip(zip, {{"changyou-backup.json", manifest.dump()},
+                              {"saves/0/slot.sav", "old"}}));
+    const auto records = service.listBackups("g1");
+    ASSERT_TRUE(records.ok);
+    EXPECT_TRUE(records.value.empty());
+  }
 }

@@ -19,16 +19,20 @@ struct SaveCandidate {
   std::vector<std::string> evidence;
   std::vector<std::string> sampleFiles;
   int saveLikeCount = 0;  // Full directory, independent of the UI sample cap.
-  bool changedSave = false;  // Specific save format, not a generic config file.
+  bool changedSave = false;  // Save format or a live write to a contextual slot.
 };
 
 // True for the save/data file extensions in design 7.3.2: .sav, .save, .dat,
-// .rpgsave, .rvdata2, .db, .sqlite, .json, .xml, .bin, .srm, .state and .ksd.
+// .rpgsave, .rvdata2, .db, .sqlite, .json, .xml, .bin, .srm and .ksd,
+// including dedicated .rmmzsave, .pcsave and .pcgsave files.
 // Matching is case-insensitive and accepts the extension with or without a
 // leading dot.
 bool isSaveLikeExtension(const std::string& extension);
 
 bool isDedicatedSaveExtension(const std::string& extension);
+
+// Generic .dat files count as live save evidence only in a slot directory.
+bool isSlotDataFile(const std::string& extension, const std::string& directory);
 
 // Scores a save-location candidate. Save-like directory names, save extensions
 // in the directory, a path containing the game name, user-data roots and

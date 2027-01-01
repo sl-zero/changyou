@@ -84,7 +84,8 @@ std::string dirNameOf(const std::filesystem::path& dir) {
 
 // Walks the existing roots with identical depth/skip/symlink rules for both the
 // baseline capture and the comparison pass. Directories are reported with the
-// root at level 0; files are reported with their parent directory.
+// root at level 0; files are reported with their parent directory. A false
+// directory callback prunes that whole subtree, even for overlapping roots.
 template <typename OnDir, typename OnFile>
 void walkRoots(const SnapshotOptions& options, OnDir&& onDir, OnFile&& onFile) {
   std::unordered_set<std::string> skipNames;
@@ -97,6 +98,7 @@ void walkRoots(const SnapshotOptions& options, OnDir&& onDir, OnFile&& onFile) {
 
   int rootIndex = 0;
   for (const std::string& rootUtf8 : options.roots) {
+    if (options.stop.stop_requested()) return;
     ++rootIndex;
     const std::filesystem::path root = path::fromUtf8(rootUtf8);
     FileMeta rootMeta;
@@ -106,7 +108,7 @@ void walkRoots(const SnapshotOptions& options, OnDir&& onDir, OnFile&& onFile) {
     // passes must agree on which physical directory they saw.
     if ((rootMeta.attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) continue;
 
-    onDir(root, 0);
+    if (!onDir(root, 0)) continue;
 
     try {
       std::error_code ec;
@@ -114,6 +116,7 @@ void walkRoots(const SnapshotOptions& options, OnDir&& onDir, OnFile&& onFile) {
           root, std::filesystem::directory_options::skip_permission_denied, ec);
       const std::filesystem::recursive_directory_iterator end;
       while (!ec && it != end) {
+        if (options.stop.stop_requested()) return;
         const std::filesystem::directory_entry& entry = *it;
 
         std::error_code typeEc;
@@ -158,7 +161,7 @@ void walkRoots(const SnapshotOptions& options, OnDir&& onDir, OnFile&& onFile) {
           continue;
         }
 
-        onDir(entry.path(), level);
+        if (!onDir(entry.path(), level)) it.disable_recursion_pending();
         // Descend one level further so files directly inside a directory at
         // maxDepth are still counted; its child directories will be skipped.
         it.increment(ec);
@@ -189,20 +192,31 @@ VoidResult SaveSnapshot::captureBefore(const SnapshotOptions& options,
                                        uint64_t /*startFileTime*/) {
   watch_.reset();
   knownDirs_.clear();
+  const auto excluded = options.excludedRoot.empty()
+      ? std::string{} : path::normalizeForCompare(options.excludedRoot);
   walkRoots(
       options,
-      [this](const std::filesystem::path& dir, int /*level*/) {
-        knownDirs_.insert(path::normalizeForCompare(path::toUtf8(dir)));
+      [&](const std::filesystem::path& dir, int /*level*/) {
+        auto key = path::normalizeForCompare(path::toUtf8(dir));
+        if (path::isSameOrChildKey(key, excluded)) return false;
+        knownDirs_.insert(std::move(key));
+        return true;
       },
       [](const std::filesystem::path& /*file*/,
          const std::filesystem::path& /*parent*/, int /*root*/) {});
-  watch_ = std::make_unique<SaveWatch>(options.roots);
+  if (options.stop.stop_requested()) {
+    knownDirs_.clear();
+    return VoidResult::failure("cancelled");
+  }
+  watch_ = std::make_unique<SaveWatch>(options.roots, options.excludedRoot);
   return VoidResult::success();
 }
 
 Result<std::vector<SaveCandidate>> SaveSnapshot::findCandidates(
     const SnapshotOptions& options, uint64_t startFileTime,
     const std::string& gameName) const {
+  const auto excluded = options.excludedRoot.empty()
+      ? std::string{} : path::normalizeForCompare(options.excludedRoot);
   std::unordered_map<std::string, DirInfo> dirs;
   const bool haveBaseline = !knownDirs_.empty();
   const auto* observed = watch_ ? &watch_->stop() : nullptr;
@@ -236,10 +250,12 @@ Result<std::vector<SaveCandidate>> SaveSnapshot::findCandidates(
       options,
       [&](const std::filesystem::path& dir, int /*level*/) {
         const std::string& key = keyForDir(dir);
+        if (path::isSameOrChildKey(key, excluded)) return false;
         DirInfo& info = ensureDir(key, dir);
         // Without a baseline every directory would look new, so created-dir
         // detection is only meaningful after captureBefore().
         info.created = haveBaseline && !knownDirs_.contains(key);
+        return true;
       },
       [&](const std::filesystem::path& file,
           const std::filesystem::path& parent, int rootIndex) {
@@ -265,10 +281,11 @@ Result<std::vector<SaveCandidate>> SaveSnapshot::findCandidates(
         if (dot != std::string::npos &&
             isSaveLikeExtension(name.substr(dot))) {
           ++info.saveLikeCount;
-          if (isDedicatedSaveExtension(name.substr(dot))) {
+          const bool dedicated = isDedicatedSaveExtension(name.substr(dot));
+          if (dedicated || isSlotDataFile(name.substr(dot), info.dirName)) {
             const bool event = observed && !observed->empty() &&
-                observed->contains(path::normalizeForCompare(path::toUtf8(file)));
-            if (event || meta.lastWrite >= startFileTime) {
+                observed->contains(path::childComparisonKey(key, file.filename()));
+            if (event || (dedicated && meta.lastWrite >= startFileTime)) {
               info.modified = true;
               if (info.changedSave.empty() || (event && !info.observedWrite) ||
                   (event == info.observedWrite && name < info.changedSave)) {
@@ -285,6 +302,9 @@ Result<std::vector<SaveCandidate>> SaveSnapshot::findCandidates(
         }
       });
 
+  if (options.stop.stop_requested()) {
+    return Result<std::vector<SaveCandidate>>::failure("cancelled");
+  }
   std::vector<SaveCandidate> candidates;
   const std::string lowerGame = asciiLower(gameName);
 
