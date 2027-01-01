@@ -17,11 +17,35 @@ Version **0.1.0** · GPL-3.0
 
 </details>
 
+## Try a sample library
+
+The [three-minute walkthrough (Chinese)](docs/demo-script.md) uses the bundled
+`TestGame` helper in a separate directory to demonstrate play time, save
+discovery, backup and restore. The titles, play times and archives below are
+sample data.
+
+![Six sample games in the sunset theme](docs/screenshots/library.png)
+
+<details>
+<summary>Watch theme switching, hover previews and pinning in 10 seconds</summary>
+
+![Switching to rain, leaving a preview and returning to a pinned game](docs/screenshots/interaction.webp)
+
+</details>
+
+<details>
+<summary>View the backup manager in the rain theme</summary>
+
+![Sample backups in the rain theme](docs/screenshots/backups.png)
+
+</details>
+
 ## Features
 
-- **Library and hero panel** — All / Recent / Favorites views, hover preview,
-  click to pin, double-click to launch. Switch between sunset and rain on the
-  home screen. The sidebar, cards, and dialogs follow the selected palette.
+- **Library and hero panel** — Hover over a cover for a preview. Leave the
+  cover to return home or to the game you pinned with a click. Press `Esc`
+  to unpin, or double-click a cover to launch. The artwork and controls fade
+  together when you switch between sunset and rain.
 - **Adding games** — Scan a folder asynchronously (cancelable) and rank
   executable candidates by name, size, and product name. Pick launch
   arguments, a working directory, or a custom cover. Cover art prefers the
@@ -35,6 +59,13 @@ Version **0.1.0** · GPL-3.0
   names, save extensions, game names, and user-data roots. Manual selection is
   always available. Windows directory notifications supplement snapshots
   where supported. They cannot identify the process that wrote a file.
+  Review the evidence and check the correct folders. No folder is checked
+  by default. The highest-ranked checked folder becomes the primary location.
+- **External launchers** — Open the save wizard and wait for the external
+  analysis button (分析外部存档). Leave the wizard open, launch the game as
+  usual, save once and quit before clicking the button. External launches
+  have no process tracking, play time or automatic backup. Check that the
+  game has exited before manually backing up or restoring files.
 - **Automatic backups** are off by default. Enable them in Settings and
   configure a save folder. Keep ChangYou open until the game process tree
   exits. Empty saves and byte-identical copies of the latest archive are skipped.
@@ -45,9 +76,16 @@ Version **0.1.0** · GPL-3.0
   and restore are blocked while a game is running. Restore checks file counts
   and total bytes for every source before writing, keeps unrelated files and
   attempts rollback after a partial write failure.
-- **Search, sort, favorites, tray, DPI** — `Ctrl+F` search, four sort modes,
-  favorites and recent views, `Ctrl+O` add, `F5` reload, `Shift+F10` context
-  menu, 125%/150% fractional scaling, and a 1080×680 minimum window.
+- **Keyboard shortcuts** — Press `Ctrl+F` to search, `Ctrl+O` to add a game
+  and `F5` to reload. Use the arrow keys to browse. `Enter` or Space starts
+  the pinned game, or the keyboard selection when there is no pin. Open the
+  game menu with `Shift+F10` or the Menu key. `Esc` clears a search first.
+- **Browsing and display** — Recent and favorite games, four sort modes, a
+  system tray icon, and 125% and 150% scaling. The usual minimum is 1080×680.
+  The window can shrink to fit smaller desktop work areas.
+- **Editing and restore**  Save, discard or keep editing a draft before changing
+  dialogs or quitting. Restore previews show the target folders and flag any
+  difference in folder paths or order.
 
 ## Requirements
 
@@ -132,16 +170,30 @@ To make a portable copy, place an empty `portable.flag` next to
 powershell -ExecutionPolicy Bypass -File scripts/deploy.ps1
 ```
 
-The script builds Release, runs `windeployqt`, bundles the VC143 runtime and
-license texts, and writes `dist/changyou/`. The output is gitignored.
+The script builds Release in `build/portable` with UI test hooks disabled,
+bundles Qt, the VC143 runtime and licenses, and creates `portable.flag`.
+The first run produces `dist/changyou/` and `dist/ChangYou-win64.zip`.
+Extracting the ZIP creates a single `changyou/` folder. Launch
+`changyou/changyou.exe` to keep your library in the adjacent `data/` folder.
+
+Subsequent default builds use timestamped folders to preserve previous output.
+Use `-QtDir`, `-BuildDir`, `-DistDir` and `-ArchivePath` to customize paths.
+Choose unused staging and ZIP paths. The script rejects local data, test
+programs and links, then verifies every ZIP entry with SHA-256.
 
 ## Tests
 
 `core_tests` is built with GoogleTest and `gtest_discover_tests` registers each
 case with CTest. [Windows CI](.github/workflows/windows.yml) builds Debug and Release
-with `-DCHANGYOU_UI_SMOKE=ON` for the wizard, play time and automatic backup
-integration test. The Release job also captures both themes.
-`TestGame` is a small helper executable used by launch/save tests.
+with `-DCHANGYOU_UI_SMOKE=ON` for UI interaction, session tracking, backup
+deduplication and restore rollback. The Release job also captures both themes.
+For local runs, this option requires Qt Test and the Qt `bin` directory on
+`PATH` during CTest. The interaction tests use temporary libraries,
+`TestGame` and simulated input. Native file pickers are skipped.
+Use a separate build directory with `CHANGYOU_UI_SMOKE=OFF` for portable builds.
+Run `cmake --build build --config Release --target all_qmllint` to check QML
+types and bindings. CTest also checks the portable archive layout and
+anonymized save selection reports using synthetic fixtures.
 
 ## Project layout
 

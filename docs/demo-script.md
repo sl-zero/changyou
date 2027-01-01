@@ -1,121 +1,132 @@
-# 畅游 3 分钟演示脚本
+# 畅游三分钟演示
 
-> 说明：仓库**不附带**录制好的演示 GIF/视频；请按本脚本现场演示。README
-> 只引用本脚本，不宣称已有录像。
+演示使用项目自带的 `TestGame.exe`。每次运行准备脚本都会生成独立的六款示例游戏，
+名称、封面、历史时长均为展示数据。所有演示写入都应位于本次的 `.testdata/demo-…` 目录。
+请只在本次生成的示例库中改写和还原测试存档。
 
-目标：在约 3 分钟内展示“添加 → 预览/启动 → 存档定位 → 备份/还原 → 搜索/收藏/托盘”。
-演示前把窗口设为 **1280×800**，关闭无关通知；准备 1 款能正常启动的真实游戏
-（带本地存档）、一个可修改的存档文件，并确保 `dist/changyou/` 可运行。
+[观看约 10 秒的实际窗口录制](screenshots/interaction.webp)。录制使用单独的六张示例卡片，
+光标和点击标记由 Qt Test 演示程序绘制。
 
-> 说明：以下时间点为串场参考，不是强制卡点。每段先给“屏幕”，再给“旁白”。
+## 准备
 
-## 0:00–0:20 开场（空库 / 默认页）
+先按 [README](../README.md) 完成 Release 构建。在项目根目录打开 PowerShell。
+若 Qt 不在示例位置，把第一行换成本机的 Qt 安装目录。
 
-**屏幕**：启动畅游，停在“库”默认页；展示全幅书架插画、统计卡、左栏、无边框窗口。
+```powershell
+$env:QT_ROOT = "C:/Qt/6.8.3/msvc2022_64"
+$env:PATH = "$env:QT_ROOT/bin;$env:PATH"
+$demo = & .\scripts\new-demo-library.ps1 -ErrorAction Stop
+if (!$demo.DataDir -or !(Test-Path -LiteralPath "$($demo.DataDir)\library.json")) {
+    throw "Demo library unavailable"
+}
+$oldData = $env:CHANGYOU_DATA_DIR
+try {
+    $env:CHANGYOU_DATA_DIR = $demo.DataDir
+    Start-Process -FilePath "$PWD\build\Release\changyou.exe"
+} finally {
+    $env:CHANGYOU_DATA_DIR = $oldData
+}
+$demo
+```
 
-**旁白**：
+保留这个终端。确认界面中有“暮色航线”等六张卡片，设置里的数据目录与
+`$demo.DataDir` 一致。脚本不会启动游戏，演示结束后日常库仍使用原来的设置。
 
-- “畅游是一个 Windows 本地游戏启动器，把散落的游戏收进一个书架。”
-- “左栏是库、最近、收藏；右侧是 Hero 预览和游戏网格。”
-- “没有游戏时给出明确的空库引导，而不是空白页。”
+![示例游戏库](screenshots/library.png)
 
-## 0:20–0:50 添加真实游戏
+## 0:00–0:35　选中卡片
 
-**屏幕**：
+切换一次主题，悬停卡片再移到卡片间隙，观察上方回到首页。
+单击“暮色航线”固定，预览另一张卡片后移开，确认上方回到“暮色航线”。
+点击齿轮查看属性和工作目录，
+按 Esc 关闭。按 Ctrl+F 搜索“暮色”，再按 Esc 恢复列表。
+打开排序下拉框，用方向键移动高亮，回车确认。需要时重新选中“暮色航线”。
 
-1. 按 `Ctrl+O` 打开“添加游戏”。
-2. 点“选择文件夹”，选中真实游戏目录；候选列表出现，按推荐分排序。
-3. 选中游戏本体 exe，确认名称（可改成中文名）。
-4. 需要时展开“高级选项”，展示启动参数/工作目录字段。
-5. 点“添加”；Hero 自动切到新游戏，卡片出现。
+## 0:35–1:20　观察一次写入
 
-**旁白**：
+点“定位存档”，等基线完成后在向导里点“启动游戏”。TestGame 会在自己的
+工作目录写入 `save/slot1.sav`，运行约 12 秒后退出。向导自动分析。
+核对写入依据和候选路径，只勾选 `$demo.Slot` 所在的 `save` 目录并点“保存”。
 
-- “添加时可以选文件夹扫描，也可以直接选 exe。”
-- “候选按文件名、大小、产品名排序，避免把汉化补丁或崩溃上报程序当成游戏。”
-- “启动参数和工作目录可选；没有图标时使用内置封面。”
+```powershell
+$slot = Get-Item -LiteralPath $demo.Slot -ErrorAction Stop
+if ($slot.Directory.Parent.FullName -ne (Join-Path (Split-Path $demo.DataDir) $demo.Game)) {
+    throw "Unexpected demo slot"
+}
+$before = (Get-FileHash -LiteralPath $slot.FullName -Algorithm SHA256).Hash
+Get-Content -LiteralPath $slot.FullName
+```
 
-## 0:50–1:20 悬停 / 固定 / 双击启动
+原始内容应为 `save`。可以说明快照和目录通知能提供写入线索，最终由用户核对。
 
-**屏幕**：
+## 1:20–2:30　备份并验证还原
 
-1. 鼠标悬停另一张卡片，Hero 切换到该游戏；移开后回到固定的游戏。
-2. 单击一张卡片固定；按方向键移动焦点，展示键盘操作。
-3. 双击卡片启动；Hero 主按钮变为“运行中”，卡片出现“运行中”徽标。
-4. 退出游戏后，展示“已记录本次游玩时长：N 秒”的 toast（需运行 ≥10 秒）。
+右键“暮色航线”选择“备份存档”，等“存档备份完成”提示。
+确认当前终端的 `$slot` 是刚才的演示文件，再改写该文件。
 
-**旁白**：
+```powershell
+[IO.File]::WriteAllText($slot.FullName, "demo-change")
+(Get-FileHash -LiteralPath $slot.FullName -Algorithm SHA256).Hash -ne $before
+```
 
-- “悬停只预览，单击固定，双击启动；键盘也能完成同样操作。”
-- “启动后跟踪整个进程树，launcher 再拉起游戏本体也不会提前结束计时。”
-- “少于 10 秒的误触不会写入时长。”
+应显示 `True`。右键选择“还原存档”，选中刚创建的备份。确认目标是本次
+示例目录后再点“还原”。等待完成提示，执行以下检查。
 
-## 1:20–1:50 首次运行存档定位
+```powershell
+(Get-FileHash -LiteralPath $slot.FullName -Algorithm SHA256).Hash -eq $before
+Get-Content -LiteralPath $slot.FullName
+```
 
-**屏幕**：
+应依次显示 `True` 和 `save`。还原前会生成当前存档的快照。
+可在属性页打开备份窗口，说明手动备份、还原前快照以及保留份数。
+下图使用了另外准备的三份演示归档，新库起初没有备份。
 
-1. 对尚未定位存档的游戏，右键卡片 → “定位存档位置…”（已定位时菜单项是
-   “定位存档”），打开“定位存档”向导。
-2. 选择“自动查找”，点“启动游戏”；在游戏内实际存档一次，然后退出游戏。
-3. 向导显示扫描中的 spinner；结束后列出候选目录及证据。
-4. 勾选正确目录，标记“主存档”，点“保存”。
-5. 关闭向导，右键菜单出现“打开存档文件夹”，点开验证。
+![备份管理窗口](screenshots/backups.png)
 
-**旁白**：
+## 2:30–3:00　说明适用范围
 
-- “第一次运行前记录目录基线，退出后比较文件修改时间，找本次真正写过的目录。”
-- “再结合存档扩展名、目录名、游戏名和用户数据根评分。”
-- “找不到时也可以手动指定；定位后一键打开存档文件夹。”
+- 由畅游启动时，Job Object 跟踪进程树，运行不足 10 秒的会话不计时。
+- 使用其他启动器时，等基线就绪后保持向导打开，保存并退出游戏后再点
+  “分析外部存档”。外部启动的进程不受畅游跟踪，手动操作前需确认游戏已经退出。
+- 自动备份默认关闭。开启后，空存档和内容与最新归档相同的自动备份会跳过。
+- 演示完关闭畅游。再次运行准备脚本会创建新的目录，便于重新演示。
 
-## 1:50–2:25 备份 → 修改 → 还原
+## 录制交互动图（可选）
 
-**屏幕**：
+在启用 `-DCHANGYOU_UI_SMOKE=ON` 的 Release 构建中运行以下命令。
+沿用准备步骤的 Qt 环境。测试会创建临时游戏库，在空目录内生成 960×600 的
+PNG 序列。文件名为帧号和距开头的毫秒数，合成时用相邻时间戳之差作为帧时长。
+预览包不包含该录制入口。
 
-1. 右键卡片 → “备份存档”；右下角 toast“存档备份完成”。
-2. 打开资源管理器，修改/覆盖一个存档文件（演示“坏档”场景）。
-3. 右键 → “还原存档” → 选择刚才的备份；确认框显示目标文件夹。
-4. 点“还原”；完成后再次打开存档文件，内容恢复。
-5. 可选：打开备份对话框，指出“还原前会自动为当前存档创建一份备份”，
-   列表最多保留 10 份。
+```powershell
+$oldMotion = $env:CHANGYOU_MOTION_DIR
+try {
+    $frames = New-Item -ItemType Directory -Path (".testdata/tour-" + [guid]::NewGuid().ToString("N"))
+    $env:CHANGYOU_MOTION_DIR = $frames.FullName
+    $tour = Start-Process -FilePath "$PWD/build/Release/changyou.exe" -ArgumentList "--tour-smoke" -PassThru -Wait -WindowStyle Hidden
+    if ($tour.ExitCode) { throw "Tour failed with exit code $($tour.ExitCode)" }
+    $frames.FullName
+} finally {
+    $env:CHANGYOU_MOTION_DIR = $oldMotion
+}
+```
 
-**旁白**：
+## 测量主题切换（可选）
 
-- “备份是带 manifest 的 zip，先写临时文件再原子替换。”
-- “还原前自动做一份 pre-restore 备份，改坏了也有一条退路。”
-- “还原会校验每个 zip 条目，拒绝 `..`、盘符和绝对路径，防止 zip-slip。”
-- “游戏运行时禁止备份/还原，避免写一半的存档。”
+在同一测试构建上加 `--timings-only` 可以跳过截图和编码。测试会创建六款示例游戏，
+打开 1280×800 窗口，等待 800 毫秒后交替切换六次，按 `QQuickWindow::frameSwapped`
+记录每次过渡的 Qt 帧交换次数、换算速率、P95 和最长间隔（毫秒）。统计包含首尾等待。
+窗口合成、显示器刷新率和显卡驱动都可能影响实际观感。测量时请避免操作窗口或运行其他高负载任务。
 
-## 2:25–2:50 搜索 / 收藏 / 排序 / 托盘
-
-**屏幕**：
-
-1. 按 `Ctrl+F`，输入游戏名的一部分；网格过滤，标题显示“可见/总数”。
-2. 清空搜索；点卡片右键 → “属性” → 勾选“收藏”；切到左栏“收藏”查看。
-3. 排序下拉切换“名称 / 最近游玩 / 总时长 / 添加时间”。
-4. 启动游戏，在运行中关闭窗口：窗口隐藏，托盘出现畅游图标；
-   托盘菜单“显示畅游”恢复窗口，“退出”弹出运行中确认。
-
-**旁白**：
-
-- “搜索、收藏、四种排序都在本地完成，不联网。”
-- “有游戏运行时关闭窗口会留在托盘，避免误杀游戏；退出前会明确确认。”
-
-## 2:50–3:00 收尾
-
-**屏幕**：回到库首页，指向设置页的版本号 `0.1.0` 与数据目录/日志路径。
-
-**旁白**：
-
-- “数据默认在 `%APPDATA%\ChangYou`，也支持 exe 旁的 `portable.flag` 便携模式。”
-- “代码 GPL-3.0，Qt LGPL 动态链接；已知限制和第三方许可见 README 与
-  THIRD_PARTY_NOTICES。”
-- “这是 0.1.0：先把启动、计时、存档定位和本地备份做扎实，云存档/转区注入
-  不在本版本范围内。”
-
-## 演示前检查清单
-
-- [ ] Release 构建与 `dist/changyou/` 已生成，`ctest` 41/41。
-- [ ] 真实游戏能启动、能产生本地存档；准备一个可改写的存档文件。
-- [ ] 数据目录独立（建议 `CHANGYOU_DATA_DIR` 指向演示专用目录），避免污染日常库。
-- [ ] 窗口 1280×800；关闭通知；确认托盘区域可见。
-- [ ] 演示“运行中关闭到托盘”前先启动一个会运行 ≥30 秒的游戏。
+```powershell
+$oldLogging = $env:QT_FORCE_STDERR_LOGGING
+try {
+    $log = Join-Path $env:TEMP ("changyou-motion-" + [guid]::NewGuid().ToString("N") + ".log")
+    $env:QT_FORCE_STDERR_LOGGING = "1"
+    $run = Start-Process -FilePath "$PWD/build/Release/changyou.exe" -ArgumentList "--tour-smoke","--timings-only" -PassThru -Wait -WindowStyle Hidden -RedirectStandardError $log
+    if ($run.ExitCode) { throw "Measurement failed. See $log" }
+    Get-Content -LiteralPath $log | Select-String "Theme run="
+} finally {
+    $env:QT_FORCE_STDERR_LOGGING = $oldLogging
+}
+```
